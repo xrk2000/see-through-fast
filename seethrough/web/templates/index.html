@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8">
+<title>See-through Fast · 分层 PSD</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="{{ url_for('static', filename='index.css') }}"></head><body>
+<header class="top">
+  <div class="brand"><h1>See-through <b>Fast</b></h1><span>分层 PSD · Live2D 素材 · 三阶段流水线</span></div>
+  <span class="pill" id="rec">{{ rec_hint }}</span>
+</header>
+<div class="layout">
+  <aside>
+    <section class="card">
+      <h2>输入图片</h2>
+      <label class="drop" for="files"><b>拖入图片,或点击选择</b><small id="fcount">支持 png / jpg / webp · 可多选</small></label>
+      <input type="file" id="files" multiple accept=".png,.jpg,.jpeg,.webp" hidden>
+    </section>
+    <section class="card">
+      <h2>参数</h2>
+      <div class="grid">
+<label class="f">推理分辨率(质量)<select id="resolution">
+{% for value, text in resolutions %}<option value="{{ value }}"{% if value == rec.resolution %} selected{% endif %}>{{ text }}</option>{% endfor %}
+</select></label>
+<label class="f">导出画布(Live2D)<select id="export_size">
+{% for value, text in exports %}<option value="{{ value }}"{% if value == rec.export_size %} selected{% endif %}>{{ text }}</option>{% endfor %}
+</select></label>
+<label class="f">深度分辨率<select id="resolution_depth">
+{% for value, text in depths %}<option value="{{ value }}"{% if value == 768 %} selected{% endif %}>{{ text }}</option>{% endfor %}
+</select></label>
+        <label class="f">注意力后端<select id="attention">
+          <option value="auto" selected>auto(推荐)</option>
+          <option value="sdpa_flash">强制 SDPA-flash</option>
+          <option value="sdpa_cudnn">强制 SDPA-cuDNN</option>
+          <option value="sage">Sage INT8({{ sage_state }})</option>
+          <option value="flash">FlashAttention({{ flash_state }})</option>
+        </select></label>
+        <label class="f">去噪步数<input type="number" id="steps" value="30" min="1" max="100"></label>
+        <label class="f">种子<input type="number" id="seed" value="42"></label>
+      </div>
+      <details>
+        <summary>高级选项</summary>
+        <label class="f">省显存分块大小（0 关闭）<input type="number" id="activation_chunk_size" value="1024" min="0" step="1"></label>
+        <label class="f">显存预算 GiB（留空自动，0 不限）<input type="number" id="vram_limit_gb" min="0" step="any" placeholder="自动"></label>
+        <label class="chk"><input type="checkbox" id="vram_trace"> 记录详细显存诊断（可能稍慢）</label>
+        <label class="chk"><input type="checkbox" id="nf4"{% if rec.nf4 %} checked{% endif %}> NF4 量化(低显存)</label>
+        <label class="chk"><input type="checkbox" id="tblr_split"> 左右/头发拆分</label>
+        <label class="chk"><input type="checkbox" id="no_stage_offload"> 模型权重常驻显存</label>
+      </details>
+    </section>
+    <button id="go">✦ 开始生成</button>
+    <div class="foot-hint">同配置任务复用已加载模型 · 切换 NF4 / bf16 自动重建管线</div>
+  </aside>
+  <main>
+    <div class="main-head">生成任务</div>
+    <div id="jobs"></div>
+  </main>
+</div>
+<footer>
+  <span>See-through Fast · 纯推理 · LayerDiff 3D + Marigold 3D</span>
+  <span>三阶段流水线:图层 → 深度 → 拆分导出 PSD</span>
+</footer>
+<script src="{{ url_for('static', filename='index.js') }}" defer></script></body></html>

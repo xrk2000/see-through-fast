@@ -1,0 +1,23 @@
+# See-through fast inference (tested with Python 3.10-3.12)
+torch>=2.1
+torchvision
+diffusers>=0.31
+transformers
+accelerate
+safetensors
+huggingface_hub
+opencv-python
+pillow
+numpy<2.0
+einops
+psd-tools
+scikit-learn
+tqdm
+flask
+# --nf4 低显存模式需要(bitsandbytes 4bit):
+bitsandbytes>=0.45
+# 可选注意力后端(未安装时自动回退 auto):
+# sageattention   # --attention sage
+# flash-attn      # --attention flash(Windows 需自行编译或找匹配 wheel)
+# 可选模型下载源(默认 HF;auto 兜底会用到):
+# modelscope      # --model_source modelscope / auto 兜底

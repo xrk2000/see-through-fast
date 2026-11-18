@@ -1,0 +1,27 @@
+# 运行产物
+__pycache__/
+output/
+output_*/
+output_bench/
+webui_runs/
+
+# 模型权重(联接或自动下载,均不入库)
+models/
+
+# 本机专属安装缓存(FA2 wheel 仅匹配特定 torch/cuda/python 组合)
+_wheels/
+
+# 测试脚本产物
+out_sage_*.png
+
+# Python 开发与打包产物
+.pytest_cache/
+build/
+dist/
+*.egg-info/
+.venv/
+
+# 编辑器与本地环境
+.env
+.idea/
+.vscode/

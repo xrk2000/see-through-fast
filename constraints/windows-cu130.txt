@@ -1,0 +1,16 @@
+# Reference constraints for Windows x86_64 / CPython 3.12 / NVIDIA CUDA 13.0.
+# This is the measured environment, not a universal lock for Linux/macOS or other CUDA wheels.
+# PyTorch's +cu130 build needs its original wheel index. Install it separately first:
+#   python -m pip install torch==2.10.0+cu130 torchvision --index-url https://download.pytorch.org/whl/cu130
+# Then, from the project root (these are instructions; setup does not run automatically):
+#   python -m pip install -e ".[web,nf4,dev]" -c constraints/windows-cu130.txt
+# Existing requirements.txt remains a supported installation path:
+#   python -m pip install -r requirements.txt -c constraints/windows-cu130.txt
+# Constraints only pin packages whose exact installed version was verified.
+# torchvision, accelerate, numpy etc. intentionally remain unpinned here.
+torch==2.10.0+cu130
+diffusers==0.39.0
+transformers==4.57.1
+bitsandbytes==0.50.0
+# Optional Windows compiler backend; this does not make it an application dependency.
+triton-windows==3.6.0.post26

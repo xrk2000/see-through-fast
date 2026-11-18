@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8">
+<title>{{ title }}</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="{{ url_for('static', filename='viewer.css') }}"></head><body>
+<header><b>{{ title }}</b><a href="/">← 返回 WebUI</a>
+  <div class="tools">
+    <select id="vset">
+      <option value="L" selected>阶段1 图层(插入序)</option>
+      <option value="P">拆分部件(z 序)</option>
+    </select>
+    <select id="mode">
+      <option value="ovl" selected>叠加模式(图层合成)</option>
+      <option value="cmp">对照模式(彩色 / 深度)</option>
+    </select>
+    <span id="dwrap" style="display:none">深度
+      <select id="ddisp">
+        <option value="raw" selected>原始灰度</option>
+        <option value="stretch">拉伸</option>
+        <option value="turbo">伪彩</option>
+      </select>
+    </span>
+    <button id="showall">全显</button><button id="hideall">全隐</button>
+    <button id="exportpsd" hidden title="按当前列表顺序(自远及近)重新导出 PSD">导出调整后 PSD</button>
+    <span id="expstate"></span>
+  </div>
+</header>
+<div class="vlayout">
+  <aside id="list"></aside>
+  <div id="stages">
+    <div class="stage" id="stageL"><canvas id="cvL"></canvas></div>
+    <div class="stage" id="stageR" hidden><canvas id="cvR"></canvas><span class="ptag" id="ptag">深度</span></div>
+  </div>
+</div>
+<footer>
+  <span>部件模式:↑↓ 调整图层顺序后可"导出调整后 PSD";对照模式左彩色右深度(拉伸/伪彩仅为显示,落盘灰度为原始值)</span>
+  <span>缩放 <input type="range" id="zoom" min="25" max="200" value="100"> <span id="zv">100%</span></span>
+  <span id="stat"></span>
+</footer>
+<script id="viewer-data" type="application/json">{{ viewer_data|tojson }}</script>
+<script src="{{ url_for('static', filename='viewer.js') }}" defer></script></body></html>

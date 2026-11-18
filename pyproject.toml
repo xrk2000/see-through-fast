@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "seethrough-fast"
+version = "1.1.0"
+description = "Single-image anime layer decomposition with measured GPU memory management"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "torch>=2.1",
+  "torchvision",
+  "diffusers>=0.31",
+  "transformers",
+  "accelerate",
+  "safetensors",
+  "huggingface-hub",
+  "opencv-python",
+  "pillow",
+  "numpy<2.0",
+  "einops",
+  "psd-tools",
+  "scikit-learn",
+  "tqdm",
+]
+
+[project.optional-dependencies]
+web = ["flask"]
+nf4 = ["bitsandbytes>=0.45"]
+dev = ["pytest>=8", "build"]
+
+[project.scripts]
+seethrough = "seethrough.cli:main"
+seethrough-web = "seethrough.web:main"
+seethrough-mcp = "seethrough.mcp:main"
+seethrough-benchmark = "tools.benchmark_memory:main"
+seethrough-sage-ab = "tools.sage_ab:main"
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["seethrough*", "modules*", "annotators*", "utils*", "tools*"]
+exclude = ["tests*", "output*", "webui_runs*", "models*", "constraints*", "docs*", "seethrough.web.templates*", "seethrough.web.static*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+"seethrough.web" = ["templates/*.html", "static/*.js", "static/*.css"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
