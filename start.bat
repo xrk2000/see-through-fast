@@ -19,7 +19,11 @@ if not defined PY if defined SEETHROUGH_PYTHON set "PY=%SEETHROUGH_PYTHON%"
 if not defined PY set "PY=python"
 %PY% -c "import sys" >nul 2>&1
 if errorlevel 1 (
-    echo [start] no usable Python found. Install it into PATH or set SEETHROUGH_PYTHON to python.exe 1>&2
+    echo [start] no usable Python found: "%PY%" 1>&2
+    echo [start] fix: point SEETHROUGH_PYTHON to a full python.exe, e.g. run once in a terminal: 1>&2
+    echo        setx SEETHROUGH_PYTHON "C:\path\to\python.exe" 1>&2
+    echo [start] then double-click this file again. Or install Python into PATH and disable the Store "python" alias. 1>&2
+    pause
     exit /b 1
 )
 
