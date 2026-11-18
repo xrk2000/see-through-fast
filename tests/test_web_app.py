@@ -206,3 +206,50 @@ def test_upload_unicode_name_and_duplicate_validation(app):
     assert (Path(job['dir'])/'in'/'角色.png').read_bytes() == b'image'
     response = client.post('/api/submit', data={'files': [(io.BytesIO(b'a'),'same.png'),(io.BytesIO(b'b'),'same.png')]})
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize('host,browser_host', [('127.0.0.1', '127.0.0.1'),
+                                               ('0.0.0.0', '127.0.0.1'), ('::', '[::1]')])
+@pytest.mark.parametrize('fail', [False, True])
+def test_browser_opens_only_after_successful_bind(app, monkeypatch, host, browser_host, fail):
+    import threading
+    import webbrowser
+    from types import SimpleNamespace
+    from werkzeug import serving
+    from seethrough.web.app import main
+    from seethrough.runtime import bootstrap
+    calls = []
+    manager = app.extensions['seethrough_jobs']
+    monkeypatch.setattr(bootstrap, 'configure_allocator', lambda: None)
+    monkeypatch.setattr(manager, 'start', lambda: calls.append('worker start'))
+    monkeypatch.setattr(manager, 'close', lambda: calls.append('worker close'))
+    monkeypatch.setattr(webbrowser, 'open', lambda url: calls.append(url) or True)
+
+    class Server:
+        server_port = 9000
+        def __enter__(self): return self
+        def __exit__(self, *args): calls.append('server close')
+        def serve_forever(self): calls.append('serve')
+
+    def make_server(bind_host, port, application, *, threaded):
+        assert (bind_host, port, application, threaded) == (host, 9000, app, True)
+        calls.append('bind')
+        if fail:
+            raise OSError('port already occupied')
+        return Server()
+
+    def thread(*, target, args, daemon):
+        assert daemon is True
+        return SimpleNamespace(start=lambda: target(*args))
+
+    monkeypatch.setattr(serving, 'make_server', make_server)
+    monkeypatch.setattr(threading, 'Thread', thread)
+    argv = ['--open-browser', '--host', host, '--port', '9000']
+    if fail:
+        with pytest.raises(OSError, match='port already occupied'):
+            main(argv, application=app)
+        assert calls == ['worker start', 'bind', 'worker close']
+    else:
+        main(argv, application=app)
+        assert calls == ['worker start', 'bind', f'http://{browser_host}:9000',
+                         'serve', 'server close', 'worker close']

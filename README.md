@@ -144,10 +144,13 @@ python run_infer.py --srcp image.png --nf4 --resolution 1536 --activation_chunk_
 要点：推理分辨率与导出画布分离，导出 2048 不等于推理 2048。提高 `--steps` 会增加耗时；提高分辨率会改变采样轨迹与小部件提取结果。`--no_stage_offload` 会让更多权重同时留在 GPU，适用于显存充裕且已验证的配置。
 
 ## WebUI
+
+双击 [start.bat](start.bat) 会在服务启动后自动打开默认浏览器。`start.bat --port 9000` 会打开对应端口；不需要自动打开时使用 `start.bat --no-open-browser`。CLI 和 MCP 模式不打开浏览器。
+
 ```bat
-python webui.py [--port 8765]
+python webui.py --port 8765 --open-browser
 ```
-浏览器打开 `http://127.0.0.1:8765`:
+直接使用 Python 启动时，省略 `--open-browser` 可仅启动服务。默认页面地址为 `http://127.0.0.1:8765`：
 - 页面默认配置即**按显存自动选择的推荐值**(推理分辨率 / 导出画布 / NF4,服务端渲染,无 JS 依赖),可手动修改
 - 多图上传 → 单 GPU 队列串行推理,实时显示阶段与进度、日志
 - 参数:推理分辨率(质量)、导出画布(Live2D 1024/2048)、深度分辨率、步数、种子、NF4、左右拆分、注意力后端

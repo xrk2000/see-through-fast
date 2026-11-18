@@ -35,6 +35,24 @@ def create_app(settings=None, manager=None):
     return app
 
 
+def _browser_url(host, port):
+    host = {'0.0.0.0': '127.0.0.1', '::': '::1'}.get(host, host)
+    if ':' in host and not host.startswith('['):
+        host = f'[{host}]'
+    return f'http://{host}:{port}'
+
+
+def _open_browser(url):
+    import logging
+    import webbrowser
+    try:
+        if webbrowser.open(url):
+            return
+    except Exception:
+        logging.getLogger('seethrough.web').debug('Browser launch failed', exc_info=True)
+    logging.getLogger('seethrough.web').warning('Please open the WebUI manually: %s', url)
+
+
 def main(argv=None, application=None):
     from seethrough.runtime.bootstrap import configure_allocator
     configure_allocator()
@@ -43,14 +61,25 @@ def main(argv=None, application=None):
     parser = argparse.ArgumentParser(description='See-through Fast WebUI')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--open-browser', action=argparse.BooleanOptionalAction, default=False,
+                        help='open the WebUI in the default browser after binding the server')
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format='%(message)s')
     logging.getLogger('werkzeug').setLevel(logging.ERROR)
     app = application if application is not None else create_app()
     manager = app.extensions['seethrough_jobs']
     manager.start()
-    logging.getLogger('seethrough.web').info('See-through Fast WebUI: http://%s:%s', args.host, args.port)
     try:
-        app.run(host=args.host, port=args.port, threaded=True, debug=False, use_reloader=False)
+        if args.open_browser:
+            from threading import Thread
+            from werkzeug.serving import make_server
+            with make_server(args.host, args.port, app, threaded=True) as server:
+                url = _browser_url(args.host, server.server_port)
+                logging.getLogger('seethrough.web').info('See-through Fast WebUI: %s', url)
+                Thread(target=_open_browser, args=(url,), daemon=True).start()
+                server.serve_forever()
+        else:
+            logging.getLogger('seethrough.web').info('See-through Fast WebUI: http://%s:%s', args.host, args.port)
+            app.run(host=args.host, port=args.port, threaded=True, debug=False, use_reloader=False)
     finally:
         manager.close()

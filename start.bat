@@ -50,8 +50,8 @@ goto webui
 :webui
 echo [start] model dir: --model_dir ^| env SEETHROUGH_MODEL_DIR ^| models\SeeThrough
 echo [start] missing models auto-download: HF (set HF_ENDPOINT for mirror), fallback ModelScope
-echo [start] starting WebUI, open the URL printed below ...
-%PY% webui.py %*
+echo [start] starting WebUI; your default browser will open automatically ...
+"%PY%" webui.py --open-browser %*
 echo [start] WebUI exited
 pause
 exit /b 0
