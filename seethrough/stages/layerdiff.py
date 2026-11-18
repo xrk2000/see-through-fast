@@ -10,6 +10,34 @@ from utils.torch_utils import seed_everything
 from .tags import VALID_BODY_PARTS_V2, BODY_TAG_LIST, HEAD_TAG_LIST, COMPOSE_LIST
 logger = logging.getLogger("seethrough.stages")
 
+import math
+
+
+def head_crop_box(head_alpha, source_shape, scale, pad_pos):
+    """Map the predicted face-like head mask to an accessory-inclusive source ROI.
+
+    The body model's head mask often excludes hats, ribbons and ears. Allow half
+    a head width on each side and half a head height above, with 20% below.
+    Clamp each edge independently so touching one edge never removes the margin
+    at the opposite edge. Return None for empty masks or boxes outside the image.
+    """
+    nz = cv2.findNonZero((head_alpha > 15).astype(np.uint8))
+    if nz is None:
+        return None
+    x, y, w, h = cv2.boundingRect(nz)
+    x, y = x * scale - pad_pos[0], y * scale - pad_pos[1]
+    w, h = w * scale, h * scale
+    height, width = source_shape[:2]
+    # Reject padding-only detections before expanding their bounds.
+    if x + w <= 0 or y + h <= 0 or x >= width or y >= height:
+        return None
+    x1 = max(0, math.floor(x - w * 0.5))
+    y1 = max(0, math.floor(y - h * 0.5))
+    x2 = min(width, math.ceil(x + w * 1.5))
+    y2 = min(height, math.ceil(y + h * 1.2))
+    return (x1, y1, x2, y2) if x2 > x1 and y2 > y1 else None
+
+
 def run_layerdiff(pipe, input_img, resolution=1280, num_inference_steps=30, seed=42, disable_progressbar=False):
     pipe.set_progress_bar_config(disable=disable_progressbar)
 
@@ -36,23 +64,6 @@ def run_layerdiff(pipe, input_img, resolution=1280, num_inference_steps=30, seed
 
     elif tag_version == 'v3':
 
-        def _crop_head(img, xywh):
-            x, y, w, h = xywh
-            ih, iw = img.shape[:2]
-            x1 = x
-            y1 = y
-            x2 = x + w
-            y2 = y + h
-            if w < iw // 2:
-                px = min(iw - x - w, x, w // 5)
-                x1 = min(max(x - px, 0), iw)
-                x2 = min(max(x + w + px, 0), iw)
-            if h < ih // 2:
-                py = min(ih - y - h, y, h // 5)
-                y2 = min(max(y + h + py, 0), ih)
-                y1 = min(max(y - py, 0), ih)
-            return img[y1: y2, x1: x2], (x1, y1, x2, y2)
-
         # --- 第一遍:身体 13 部位 ---
         pipeline_output = pipe(
             strength=1.0,
@@ -70,21 +81,15 @@ def run_layerdiff(pipe, input_img, resolution=1280, num_inference_steps=30, seed
             layers[tag] = rst
         head_img = images[2]
 
-        # --- 头部裁剪(与上游一致;借鉴 ComfyUI-See-through 增加 bbox 空守卫) ---
+        # The body head mask is usually a face/scalp mask, not a hat/ear mask.
         head_tag_list = HEAD_TAG_LIST
-        head_nz = cv2.findNonZero((head_img[..., -1] > 15).astype(np.uint8))
-        if head_nz is None:
-            logger.info('[warn] head mask empty, skip head-stage inference')
+        crop_box = head_crop_box(head_img[..., -1], input_img.shape, scale, pad_pos)
+        if crop_box is None:
+            logger.info('[warn] head mask empty or outside image, skip head-stage inference')
         else:
-            hx0, hy0, hw, hh = cv2.boundingRect(head_nz)
-
-            hx = int(hx0 * scale) - pad_pos[0]
-            hy = int(hy0 * scale) - pad_pos[1]
-            hw = int(hw * scale)
-            hh = int(hh * scale)
-            input_head, (hx1, hy1, hx2, hy2) = _crop_head(input_img, [hx, hy, hw, hh])
-            hx1 = int(hx1 / scale + pad_pos[0] / scale)
-            hy1 = int(hy1 / scale + pad_pos[1] / scale)
+            hx1, hy1, hx2, hy2 = crop_box
+            input_head = input_img[hy1:hy2, hx1:hx2]
+            logger.info('[head] source crop xyxy=%s', crop_box)
             ih, iw = input_head.shape[:2]
             input_head, head_pad_size, head_pad_pos = center_square_pad_resize(input_head, resolution, return_pad_info=True)
 
@@ -102,14 +107,23 @@ def run_layerdiff(pipe, input_img, resolution=1280, num_inference_steps=30, seed
             )
             canvas = np.zeros((resolution, resolution, 4), dtype=np.uint8)
 
-            py1, py2, px1, px2 = (np.array([head_pad_pos[1], head_pad_pos[1] + ih,
-                                            head_pad_pos[0], head_pad_pos[0] + iw]) / scale).astype(np.int64)
-            scale_size = (int(head_pad_size[0] / scale), int(head_pad_size[1] / scale))
+            # Unpad in the head prediction's coordinate system, then resize to
+            # the exact destination rectangle. Never mix head padding with the
+            # full-page scale or assume integer-rounded widths still match.
+            head_ratio = resolution / head_pad_size[0]
+            px1 = max(0, math.floor(head_pad_pos[0] * head_ratio))
+            py1 = max(0, math.floor(head_pad_pos[1] * head_ratio))
+            px2 = min(resolution, math.ceil((head_pad_pos[0] + iw) * head_ratio))
+            py2 = min(resolution, math.ceil((head_pad_pos[1] + ih) * head_ratio))
+            tx1 = max(0, math.floor((hx1 + pad_pos[0]) / scale))
+            ty1 = max(0, math.floor((hy1 + pad_pos[1]) / scale))
+            tx2 = min(resolution, math.ceil((hx2 + pad_pos[0]) / scale))
+            ty2 = min(resolution, math.ceil((hy2 + pad_pos[1]) / scale))
 
             for rst, tag in zip(pipeline_output.images, head_tag_list):
-                rst = smart_resize(rst, scale_size)[py1: py2, px1: px2]
+                rst = smart_resize(rst[py1:py2, px1:px2], (ty2 - ty1, tx2 - tx1))
                 full = canvas.copy()
-                full[hy1: hy1 + rst.shape[0], hx1: hx1 + rst.shape[1]] = rst
+                full[ty1:ty2, tx1:tx2] = rst
                 layers[tag] = full
 
     else:
