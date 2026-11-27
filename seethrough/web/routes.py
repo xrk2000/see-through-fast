@@ -9,6 +9,31 @@ from seethrough.config import normalize_web_config
 from .jobs import RESTART_HINT
 
 bp = Blueprint('web', __name__)
+IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp'}
+
+
+def _default_image():
+    configured = current_app.config.get('DEFAULT_IMAGE')
+    if configured:
+        path = Path(configured)
+        try:
+            if path.suffix.lower() in IMAGE_EXTENSIONS and path.is_file():
+                return path
+        except OSError:
+            pass
+    return None
+
+
+@bp.get('/api/default-image')
+def default_image():
+    path = _default_image()
+    if path is None:
+        abort(404)
+    try:
+        return send_file(path)
+    except OSError:
+        # The file may disappear between rendering the page and this request.
+        abort(404)
 
 
 def manager():
@@ -55,7 +80,9 @@ def index():
     hint = (f'已按显存 {rec["vram_gb"]}GB 自动选择推荐配置'
             f'(推理 {rec["resolution"]} / 导出 {rec["export_size"]}'
             f'{" / NF4" if rec["nf4"] else " / bf16"}),可手动修改')
-    return render_template('index.html', rec=rec, rec_hint=hint,
+    image = _default_image()
+    initial_image = {'name': image.name, 'url': url_for('web.default_image')} if image else None
+    return render_template('index.html', rec=rec, rec_hint=hint, default_image=initial_image,
                            resolutions=[(768, '768(快速)'), (1024, '1024'), (1280, '1280(预览)'),
                                         (1536, '1536'), (1792, '1792'), (2048, '2048'), (2560, '2560')],
                            exports=[(2048, '2048'), (1024, '1024'), (0, '同推理分辨率')],
@@ -79,6 +106,8 @@ def submit():
     names = [item.filename.replace('\\', '/').rsplit('/', 1)[-1] for item in files]
     if any(name in ('', '.', '..') for name in names) or len(set(names)) != len(names):
         return jsonify(error='图片文件名无效或重复'), 400
+    if any(Path(name).suffix.lower() not in IMAGE_EXTENSIONS for name in names):
+        return jsonify(error='仅支持 png / jpg / jpeg / webp 图片'), 400
     try:
         job = jobs.new_job(cfg, names)
         for upload, name in zip(files, names):

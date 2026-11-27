@@ -64,8 +64,8 @@ function syncCard(j){
 function syncGo(jobs,broken){
   const busy=jobs.some(j=>j.status==='running'||j.status==='queued');
   const btn=document.getElementById('go');
-  btn.disabled=busy||broken;
-  btn.textContent=broken?'请重启 WebUI':busy?'⏳ 推理中…':'✦ 开始生成';
+  btn.disabled=busy||broken||submitting;
+  btn.textContent=broken?'请重启 WebUI':submitting?'⏳ 提交中…':busy?'⏳ 推理中…':'✦ 开始生成';
 }
 async function refresh(){
   const r=await fetch('/api/state');const state=await r.json();const jobs=state.jobs.reverse();
@@ -78,16 +78,91 @@ async function refresh(){
   });
   jobs.forEach(syncCard);
 }
-document.getElementById('files').addEventListener('change',e=>{
-  document.getElementById('fcount').textContent=e.target.files.length?('已选 '+e.target.files.length+' 张'):'支持 png / jpg / webp · 可多选';
+const fileInput=document.getElementById('files');
+const imageInput=document.getElementById('image-input');
+const previewsEl=document.getElementById('input-previews');
+const fileCount=document.getElementById('fcount');
+const fileHint='支持 png / jpg / webp · 可多选';
+let selectedFiles=[],previewUrls=[],selectionVersion=0,submitting=false;
+function releasePreviewUrls(){
+  previewUrls.forEach(url=>URL.revokeObjectURL(url));
+  previewUrls=[];
+}
+function renderSelection(){
+  previewsEl.replaceChildren();
+  releasePreviewUrls();
+  fileCount.textContent=selectedFiles.length?('已选 '+selectedFiles.length+' 张'):fileHint;
+  for(const file of selectedFiles){
+    const item=document.createElement('figure');
+    item.className='input-preview';
+    const image=document.createElement('img');
+    const url=URL.createObjectURL(file);
+    previewUrls.push(url);
+    image.src=url;image.alt=file.name;
+    const caption=document.createElement('figcaption');
+    caption.textContent=file.name;caption.title=file.name;
+    item.append(image,caption);previewsEl.append(item);
+  }
+}
+function supportedImage(file){return /\.(png|jpe?g|webp)$/i.test(file.name)}
+function chooseFiles(files){
+  const chosen=Array.from(files||[]);
+  // An empty picker result is cancellation, so keep the existing selection.
+  if(!chosen.length)return;
+  selectionVersion++;
+  if(chosen.some(file=>!supportedImage(file))){
+    alert('仅支持 png / jpg / jpeg / webp 图片');
+    fileCount.textContent=selectedFiles.length?('已选 '+selectedFiles.length+' 张'):fileHint;
+    return;
+  }
+  selectedFiles=chosen;
+  renderSelection();
+}
+fileInput.addEventListener('change',e=>{
+  chooseFiles(e.target.files);
+  // The File objects above own selection; allow selecting the same file again.
+  fileInput.value='';
 });
+for(const event of ['dragenter','dragover'])imageInput.addEventListener(event,e=>{
+  e.preventDefault();imageInput.classList.add('dragging');
+});
+imageInput.addEventListener('dragleave',e=>{
+  if(!imageInput.contains(e.relatedTarget))imageInput.classList.remove('dragging');
+});
+imageInput.addEventListener('drop',e=>{
+  e.preventDefault();imageInput.classList.remove('dragging');
+  chooseFiles(e.dataTransfer.files);
+});
+window.addEventListener('pagehide',releasePreviewUrls);
+window.addEventListener('pageshow',e=>{if(e.persisted)renderSelection()});
+async function loadDefaultImage(){
+  const initial=JSON.parse(document.getElementById('default-image-data').textContent);
+  if(!initial)return;
+  const version=selectionVersion;
+  fileCount.textContent='正在加载默认图片…';
+  try{
+    const response=await fetch(initial.url);
+    if(!response.ok)throw new Error('Default image unavailable');
+    const blob=await response.blob();
+    // Check after both awaits: a user choice always wins over a late download.
+    if(selectionVersion!==version)return;
+    const file=new File([blob],initial.name,{type:blob.type});
+    if(!supportedImage(file))throw new Error('Unsupported default image');
+    selectedFiles=[file];
+    renderSelection();
+  }catch(error){
+    if(selectionVersion===version)fileCount.textContent=fileHint;
+  }
+}
+loadDefaultImage();
 refresh();setInterval(refresh,1500);
 document.getElementById('go').onclick=async()=>{
   const btn=document.getElementById('go');
   if(btn.disabled)return;
   const fd=new FormData();
-  const fs=document.getElementById('files').files;
+  const fs=selectedFiles;
   if(!fs.length){alert('请先选择图片');return}
+  submitting=true;
   btn.disabled=true;btn.textContent='⏳ 提交中…';
   for(const f of fs)fd.append('files',f);
   for(const k of ['resolution','export_size','resolution_depth','steps','seed','attention','activation_chunk_size','vram_limit_gb'])
@@ -97,7 +172,10 @@ document.getElementById('go').onclick=async()=>{
   try{
     const r=await fetch('/api/submit',{method:'POST',body:fd});
     if(!r.ok){const e=await r.json();alert(e.error||'提交失败')}
-    document.getElementById('files').value='';
-    document.getElementById('fcount').textContent='支持 png / jpg / webp · 可多选';
-  }finally{refresh()}
+  }catch(error){
+    alert('提交失败，请重试');
+  }finally{
+    submitting=false;
+    try{await refresh()}catch(error){btn.disabled=false;btn.textContent='✦ 开始生成'}
+  }
 };

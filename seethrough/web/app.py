@@ -24,6 +24,13 @@ def create_app(settings=None, manager=None):
     app = Flask(__name__, template_folder='templates', static_folder='static')
     app.config.update(PROJECT_ROOT=str(root), RUNS_DIR=str(runs_dir.resolve()),
                       TESTING=bool(_setting(settings, 'testing', False)))
+    default_image = _setting(settings, 'default_image')
+    if default_image:
+        # Only an operator-configured local file is exposed, never a request path.
+        default_image = Path(default_image)
+        if not default_image.is_absolute():
+            default_image = root / default_image
+        app.config['DEFAULT_IMAGE'] = str(default_image.resolve())
     recommendation = _setting(settings, 'recommendation')
     if recommendation is not None:
         app.config['RECOMMENDATION'] = dict(recommendation)

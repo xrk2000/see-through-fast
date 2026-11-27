@@ -9,10 +9,11 @@
 </header>
 <div class="layout">
   <aside>
-    <section class="card">
+    <section class="card" id="image-input">
       <h2>输入图片</h2>
-      <label class="drop" for="files"><b>拖入图片,或点击选择</b><small id="fcount">支持 png / jpg / webp · 可多选</small></label>
+      <label class="drop" for="files"><b>拖入图片,或点击选择</b><small id="fcount" aria-live="polite">支持 png / jpg / webp · 可多选</small></label>
       <input type="file" id="files" multiple accept=".png,.jpg,.jpeg,.webp" hidden>
+      <div id="input-previews" class="input-previews" aria-label="已选图片预览"></div>
     </section>
     <section class="card">
       <h2>参数</h2>
@@ -58,4 +59,5 @@
   <span>See-through Fast · 纯推理 · LayerDiff 3D + Marigold 3D</span>
   <span>三阶段流水线:图层 → 深度 → 拆分导出 PSD</span>
 </footer>
+<script id="default-image-data" type="application/json">{{ default_image|tojson }}</script>
 <script src="{{ url_for('static', filename='index.js') }}" defer></script></body></html>
