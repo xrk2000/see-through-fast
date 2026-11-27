@@ -16,8 +16,9 @@ def nf4_supported():
         return False
     try:
         from bitsandbytes.nn import Linear4bit
-        m = Linear4bit(16, 8, bias=False).to('cuda')
-        m(torch.randn(4, 16, device='cuda', dtype=torch.bfloat16))
+        # Match the 64-element quantization block to avoid a probe-only fallback warning.
+        m = Linear4bit(64, 8, bias=False).to('cuda')
+        m(torch.randn(4, 64, device='cuda', dtype=torch.bfloat16))
         _NF4_OK = True
     except Exception as e:
         logger.info(f'[nf4] 探测失败,本机 bitsandbytes 不可用: {e}')
