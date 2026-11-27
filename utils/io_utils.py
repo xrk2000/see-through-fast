@@ -90,8 +90,9 @@ def find_all_imgs(img_dir, abs_path=False, sort=False):
 
 
 def save_psd(savep, img_list, h, w, pad_to_canvas=False, mode='RGBA', img_key='img'):
+    """Export an (h, w) canvas; PSDImage expects size in (width, height) order."""
     from psd_tools import PSDImage
-    psd_image = PSDImage.new(mode=mode, size=(h, w), depth=8)
+    psd_image = PSDImage.new(mode=mode, size=(w, h), depth=8)
     for imgd in img_list:
         img = imgd[img_key]
         x1 = y1 = 0

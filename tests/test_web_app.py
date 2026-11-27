@@ -154,14 +154,15 @@ def test_reorder_validates_complete_integer_permutation(app, order):
     assert response.status_code == 400
 
 
-def test_reorder_preserves_psd_preview_and_order_contract(app):
+@pytest.mark.parametrize('canvas', [(6, 4), (4, 6), (4, 4)])
+def test_reorder_preserves_psd_preview_and_order_contract(app, canvas):
     from PIL import Image
     from psd_tools import PSDImage
     folder = legacy_artifacts(app)
     part_dir = folder/'stage3_parts'/'sample'
     Image.new('RGBA',(2,2),(255,0,0,255)).save(part_dir/'00_back.png')
     Image.new('RGBA',(2,2),(0,255,0,255)).save(part_dir/'01_front.png')
-    PSDImage.new('RGBA',(4,4)).save(folder/'sample.psd')
+    PSDImage.new('RGBA', canvas).save(folder/'sample.psd')
     client = app.test_client()
     response = client.post('/viewer/old-job/sample/reorder', json={'order':[1,0]})
     assert response.status_code == 200, response.get_data(as_text=True)
@@ -171,7 +172,10 @@ def test_reorder_preserves_psd_preview_and_order_contract(app):
     assert client.get(result['psd']).status_code == 200
     assert client.get(result['preview']).status_code == 200
     psd = PSDImage.open(folder/'stage3_sample_adjusted.psd')
-    assert psd.size == (4,4) and [layer.name for layer in psd] == ['front','back']
+    assert psd.size == canvas and [layer.name for layer in psd] == ['front','back']
+    with Image.open(io.BytesIO(client.get(result['preview']).data)) as preview:
+        assert preview.size == canvas
+        assert preview.getpixel((0, 0)) == (255, 0, 0, 255)
 
 
 @pytest.mark.parametrize('fail', [False, True])
