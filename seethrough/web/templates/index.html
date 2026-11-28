@@ -43,6 +43,10 @@
         <label class="f">显存预算 GiB（留空自动，0 不限）<input type="number" id="vram_limit_gb" min="0" step="any" placeholder="自动"></label>
         <label class="chk"><input type="checkbox" id="vram_trace"> 记录详细显存诊断（可能稍慢）</label>
         <label class="chk"><input type="checkbox" id="nf4"{% if rec.nf4 %} checked{% endif %}> NF4 量化(低显存)</label>
+        <label class="chk"><input type="checkbox" id="low_vram"> 图层低显存模式（降低中间计算显存）</label>
+        <label class="chk"><input type="checkbox" id="frame_microbatch"> 逐帧运算（配合低显存模式，输出可能有细微变化）</label>
+        <label class="chk"><input type="checkbox" id="vae_on_cpu"> 图层图像编解码改用 CPU（更省显存，较慢；注意力需 auto）</label>
+        <small>以上省显存选项需关闭“模型权重常驻显存”；不改变分辨率、步数或深度模型。CPU 编解码会额外占用较多系统内存。</small>
         <label class="chk"><input type="checkbox" id="tblr_split"> 左右/头发拆分</label>
         <label class="chk"><input type="checkbox" id="no_stage_offload"> 模型权重常驻显存</label>
       </details>

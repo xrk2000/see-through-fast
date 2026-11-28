@@ -130,6 +130,16 @@ python run_infer.py --srcp image.png --nf4 --resolution 1536 --activation_chunk_
 
 12GB 显卡的可用容量还受桌面和其他程序影响。在 16GB 卡上设置 12 GiB 限额只能验证分配器预算，不能代替真实 12GB 显卡测试。自动推荐保持保守值；需要更高分辨率时手动选择，查看本机报告。
 
+### NF4 低显存模式（可选）
+
+8GB 质量优先可先尝试 `--nf4 --low_vram --resolution 1536`：仅把待用跳连放到 CPU，不改变权重、分辨率或步数。本次 16GB 卡的 7 GiB 预算测试中，1536/30 步峰值从 7.24 降至 **6.66 GiB**，24 个阶段一图层及最终 17 个 PSD 部件逐像素一致；这不等同于真实 8GB 显卡的普适保证。
+
+```bat
+python run_infer.py --srcp image.png --nf4 --low_vram --resolution 1536 --export_size 2048 --steps 30 --resolution_depth 768 --save_to_psd --json
+```
+
+需要更低峰值时可加 `--frame_microbatch`（本例 5.74 GiB，但有细微输出差异）；`--vae_on_cpu` 是较慢且耗系统内存的编解码兜底。三个选项默认关闭，WebUI 高级选项与 HTTP/MCP 也支持。Marigold 策略保持不变。当前仍不承诺 8GB 上的 2048 完整运行，详见 [低显存模式与验证边界](docs/low_vram.md)。
+
 ### 如何区分峰值和碎片
 
 每张图保存 `<图名>_memory.json`；CLI `--json` 中的 `peak_gb` 是整张图所有阶段的最大 allocated，`memory` 包含全部阶段。WebUI 任务详情和 MCP 状态返回同一份报告。

@@ -23,7 +23,7 @@ class Element{
 function page(initial={name:'官方示例.png',url:'/api/default-image'}){
   const ids=['jobs','files','image-input','input-previews','fcount','go','default-image-data',
     'resolution','export_size','resolution_depth','steps','seed','attention','activation_chunk_size','vram_limit_gb',
-    'nf4','tblr_split','no_stage_offload','vram_trace'];
+    'nf4','low_vram','vae_on_cpu','frame_microbatch','tblr_split','no_stage_offload','vram_trace'];
   const elements=Object.fromEntries(ids.map(id=>{const e=new Element();e.id=id;return [id,e]}));
   elements['default-image-data'].textContent=JSON.stringify(initial);
   for(const [id,value] of Object.entries({resolution:'1536',export_size:'2048',resolution_depth:'768',steps:'30',seed:'42',attention:'auto',activation_chunk_size:'1024'}))elements[id].value=value;
@@ -59,13 +59,14 @@ function page(initial={name:'官方示例.png',url:'/api/default-image'}){
     submit:()=>elements.go.onclick()};
 }
 function names(p){return p.elements['input-previews'].children.map(e=>e.children[1].textContent)}
-async function capture(p,expected){
+async function capture(p,expected,expectedFlags={low_vram:false,vae_on_cpu:false,frame_microbatch:false}){
   const {form,request}=p.submissions.at(-1);
   const files=form.getAll('files');
   assert.deepEqual(files.map(f=>f.name),expected.map(f=>f.name));
   for(let i=0;i<files.length;i++)assert.equal(await files[i].text(),expected[i].bytes);
   assert.equal(form.get('resolution'),'1536');
-  multipart.push({contentType:request.headers.get('content-type'),body:Buffer.from(await request.arrayBuffer()).toString('base64'),expected});
+  for(const [name,enabled] of Object.entries(expectedFlags))assert.equal(form.get(name),enabled?'1':'0');
+  multipart.push({contentType:request.headers.get('content-type'),body:Buffer.from(await request.arrayBuffer()).toString('base64'),expected,expectedFlags});
 }
 
 test('downloaded default File is previewed and sent as real multipart; success retains it',async()=>{
@@ -78,6 +79,17 @@ test('downloaded default File is previewed and sent as real multipart; success r
   assert.deepEqual(names(p),['官方示例.png']);
   assert.equal(p.revoked.length,0);
 });
+
+for(const [low_vram,vae_on_cpu,frame_microbatch] of [[true,false,false],[false,true,false],[true,true,false],[true,false,true],[true,true,true]]){
+  test(`memory flags low_vram=${low_vram} vae_on_cpu=${vae_on_cpu} frame_microbatch=${frame_microbatch} reach multipart`,async()=>{
+    const p=page(null);await settle();p.pick([new File(['memory mode'],'memory.png')]);
+    p.elements.low_vram.checked=low_vram;
+    p.elements.vae_on_cpu.checked=vae_on_cpu;
+    p.elements.frame_microbatch.checked=frame_microbatch;
+    await p.submit();
+    await capture(p,[{name:'memory.png',bytes:'memory mode'}],{low_vram,vae_on_cpu,frame_microbatch});
+  });
+}
 
 for(const method of ['pick','drop'])for(const duringBody of [false,true]){
   test(`${method} wins over default download during ${duringBody?'blob':'headers'} await`,async()=>{

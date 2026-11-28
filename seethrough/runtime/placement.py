@@ -1,5 +1,6 @@
 """Component placement for sequential inference, independent of weight precision."""
 import torch
+from ..config import validate_low_vram_options
 
 
 def pipe_modules(pipe):
@@ -10,14 +11,21 @@ def pipe_modules(pipe):
 
 
 def configure_pipeline(pipe, activation_chunk_size=1024, component_offload=True,
-                       compile_unet=False, group_offload=False):
+                       compile_unet=False, group_offload=False, low_vram=False, vae_on_cpu=False,
+                       frame_microbatch=False):
+    validate_low_vram_options(low_vram, vae_on_cpu, frame_microbatch=frame_microbatch,
+                              compile_unet=compile_unet,
+                              group_offload=group_offload, component_offload=component_offload)
     if activation_chunk_size < 0:
         raise ValueError('activation_chunk_size must be nonnegative')
     pipe.execution_device = torch.device('cuda')
     pipe.component_offload = component_offload and not (compile_unet or group_offload)
     pipe.uses_group_offload = group_offload
+    pipe.vae_on_cpu = vae_on_cpu
     size = 0 if compile_unet else activation_chunk_size
     for module in pipe.unet.modules():
+        module.low_vram = low_vram
+        module.frame_microbatch = frame_microbatch
         if hasattr(module, 'activation_chunk_size'):
             module.activation_chunk_size = size
     if not pipe.component_offload and not group_offload:
@@ -36,9 +44,15 @@ def prepare_phase(pipe, phase):
     # Release inactive weights before loading the next component. NF4 parameters
     # keep their quantization state; never cast them or combine with group hooks.
     modules = list(pipe_modules(pipe))
+    cpu_vae = getattr(pipe, 'vae_on_cpu', False)
     for name, module in modules:
-        if name not in active:
+        if cpu_vae and name in ('vae', 'trans_vae'):
+            if getattr(module, 'dtype', None) == torch.float32:
+                module.to('cpu')
+            else:
+                module.to(device='cpu', dtype=torch.float32)
+        elif name not in active:
             module.to('cpu')
     for name, module in modules:
-        if name in active:
+        if name in active and not (cpu_vae and name in ('vae', 'trans_vae')):
             module.to(pipe.execution_device)

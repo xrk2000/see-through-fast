@@ -37,6 +37,9 @@ def parse_args(argv=None):
     parser.add_argument('--save_intermediates', action='store_true', help='keep intermediate layer/depth PNGs')
     parser.add_argument('--nf4', action=argparse.BooleanOptionalAction, default=None,
                         help='use NF4 quantized model repos (--nf4 / --no-nf4);默认按显存自动')
+    parser.add_argument('--low_vram', action='store_true', help='reduce LayerDiff activation memory; requires stage offload')
+    parser.add_argument('--frame_microbatch', action='store_true', help='process LayerDiff frames separately; requires --low_vram and may slightly change output')
+    parser.add_argument('--vae_on_cpu', action='store_true', help='run LayerDiff VAE encode/decode on CPU in float32 (slower; requires --decode_batch 1 and --attention auto)')
     parser.add_argument('--decode_batch', type=int, default=1, help='transparent-VAE decode frames per chunk (1 = per-frame, fastest & lowest peak in bf16; higher can help at low resolution)')
     parser.add_argument('--activation_chunk_size', type=int, default=1024, help='inference activation chunk bound; 0 disables, default 1024')
     parser.add_argument('--vram_trace', action='store_true', help='print per-stage peak VRAM after each pipeline stage')
@@ -75,7 +78,7 @@ def main(argv=None):
     from utils.io_utils import find_all_imgs
     from tqdm import tqdm
     images = find_all_imgs(args.srcp, abs_path=True) if osp.isdir(args.srcp) else [args.srcp]
-    names = ('nf4', 'resolution', 'export_size', 'resolution_depth', 'steps', 'depth_steps',
+    names = ('nf4', 'low_vram', 'vae_on_cpu', 'frame_microbatch', 'resolution', 'export_size', 'resolution_depth', 'steps', 'depth_steps',
              'seed', 'tblr_split', 'decode_batch', 'attention', 'group_offload',
              'group_offload_blocks', 'compile', 'no_stage_offload', 'model_dir',
              'model_source', 'layerdiff_dir', 'depth_dir', 'save_to_psd',

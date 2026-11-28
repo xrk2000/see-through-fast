@@ -65,6 +65,7 @@ from diffusers.models.unets.unet_2d_blocks import (
 )
 
 from .transformer3d import Transformer3DModel
+from .low_vram import enabled as low_vram_enabled, framewise, store_skip, resnet_with_skip, plain_down, plain_up
 from utils.torch_utils import zero_module
 
 
@@ -179,7 +180,7 @@ class UNetMidBlockCrossFrameAttn(nn.Module):
             if cross_attention_kwargs.get("scale", None) is not None:
                 logger.warning("Passing `scale` to `cross_attention_kwargs` is deprecated. `scale` will be ignored.")
 
-        hidden_states = self.resnets[0](hidden_states, temb)
+        hidden_states = framewise(self.resnets[0], hidden_states, temb) if low_vram_enabled(self) else self.resnets[0](hidden_states, temb)
         for attn, resnet in zip(self.attentions, self.resnets[1:]):
             if torch.is_grad_enabled() and self.gradient_checkpointing:
                 hidden_states = attn(
@@ -202,7 +203,7 @@ class UNetMidBlockCrossFrameAttn(nn.Module):
                     return_dict=False,
                     num_frames=num_frames
                 )[0]
-                hidden_states = resnet(hidden_states, temb)
+                hidden_states = framewise(resnet, hidden_states, temb) if low_vram_enabled(self) else resnet(hidden_states, temb)
 
         return hidden_states
 
@@ -315,6 +316,10 @@ class CrossFrameAttnUpBlock(nn.Module):
             res_hidden_states = res_hidden_states_tuple[-1]
             res_hidden_states_tuple = res_hidden_states_tuple[:-1]
 
+            low_memory = low_vram_enabled(self)
+            if low_memory and is_freeu_enabled:
+                raise ValueError('low_vram does not support FreeU')
+
             # FreeU: Only operate on the first two stages
             if is_freeu_enabled:
                 hidden_states, res_hidden_states = apply_freeu(
@@ -327,7 +332,10 @@ class CrossFrameAttnUpBlock(nn.Module):
                     b2=self.b2,
                 )
 
-            hidden_states = torch.cat([hidden_states, res_hidden_states], dim=1)
+            if low_memory:
+                hidden_states = resnet_with_skip(resnet, hidden_states, res_hidden_states, temb)
+            else:
+                hidden_states = torch.cat([hidden_states, res_hidden_states], dim=1)
             del res_hidden_states
 
             if torch.is_grad_enabled() and self.gradient_checkpointing:
@@ -342,7 +350,8 @@ class CrossFrameAttnUpBlock(nn.Module):
                     num_frames=num_frames
                 )[0]
             else:
-                hidden_states = resnet(hidden_states, temb)
+                if not low_memory:
+                    hidden_states = resnet(hidden_states, temb)
                 hidden_states = attn(
                     hidden_states,
                     encoder_hidden_states=encoder_hidden_states,
@@ -355,7 +364,7 @@ class CrossFrameAttnUpBlock(nn.Module):
 
         if self.upsamplers is not None:
             for upsampler in self.upsamplers:
-                hidden_states = upsampler(hidden_states, upsample_size)
+                hidden_states = framewise(upsampler, hidden_states, upsample_size) if low_vram_enabled(self) else upsampler(hidden_states, upsample_size)
 
         return hidden_states
 
@@ -473,7 +482,7 @@ class CrossFrameAttnDownBlock(nn.Module):
                     num_frames=num_frames
                 )[0]
             else:
-                hidden_states = resnet(hidden_states, temb)
+                hidden_states = framewise(resnet, hidden_states, temb) if low_vram_enabled(self) else resnet(hidden_states, temb)
                 hidden_states = attn(
                     hidden_states,
                     encoder_hidden_states=encoder_hidden_states,
@@ -488,13 +497,13 @@ class CrossFrameAttnDownBlock(nn.Module):
             if i == len(blocks) - 1 and additional_residuals is not None:
                 hidden_states = hidden_states + additional_residuals
 
-            output_states = output_states + (hidden_states,)
+            output_states = output_states + ((store_skip(hidden_states) if low_vram_enabled(self) else hidden_states),)
 
         if self.downsamplers is not None:
             for downsampler in self.downsamplers:
-                hidden_states = downsampler(hidden_states)
+                hidden_states = framewise(downsampler, hidden_states) if low_vram_enabled(self) else downsampler(hidden_states)
 
-            output_states = output_states + (hidden_states,)
+            output_states = output_states + ((store_skip(hidden_states) if low_vram_enabled(self) else hidden_states),)
 
         return hidden_states, output_states
 
@@ -1708,7 +1717,13 @@ class UNetFrameConditionModel(
         )
 
         # 2. pre-process
-        sample = self.conv_in(sample)
+        low_memory = low_vram_enabled(self)
+        if low_memory and (
+            any(not isinstance(block, (DownBlock2D, CrossFrameAttnDownBlock)) for block in self.down_blocks)
+            or any(not isinstance(block, (UpBlock2D, CrossFrameAttnUpBlock)) for block in self.up_blocks)
+        ):
+            raise ValueError('low_vram requires the supported plain/cross-frame UNet blocks')
+        sample = framewise(self.conv_in, sample) if low_memory else self.conv_in(sample)
 
         # 2.5 GLIGEN position net
         if cross_attention_kwargs is not None and cross_attention_kwargs.get("gligen", None) is not None:
@@ -1747,7 +1762,9 @@ class UNetFrameConditionModel(
             down_intrablock_additional_residuals = down_block_additional_residuals
             is_adapter = True
 
-        down_block_res_samples = (sample,)
+        if low_memory and (is_controlnet or is_adapter):
+            raise ValueError('low_vram does not support ControlNet or adapter residuals')
+        down_block_res_samples = (store_skip(sample) if low_memory else sample,)
         for downsample_block in self.down_blocks:
             if isinstance(downsample_block, CrossFrameAttnDownBlock):
                 frame_kwargs = {'num_frames': num_frames}
@@ -1771,7 +1788,12 @@ class UNetFrameConditionModel(
                     **frame_kwargs
                 )
             else:
-                sample, res_samples = downsample_block(hidden_states=sample, temb=emb, **frame_kwargs)
+                if low_memory:
+                    if not isinstance(downsample_block, DownBlock2D):
+                        raise ValueError('Unsupported non-attention down block for low_vram')
+                    sample, res_samples = plain_down(downsample_block, sample, emb)
+                else:
+                    sample, res_samples = downsample_block(hidden_states=sample, temb=emb, **frame_kwargs)
                 if is_adapter and len(down_intrablock_additional_residuals) > 0:
                     sample += down_intrablock_additional_residuals.pop(0)
 
@@ -1850,6 +1872,10 @@ class UNetFrameConditionModel(
                     encoder_attention_mask=encoder_attention_mask,
                     **frame_kwargs
                 )
+            elif low_memory:
+                if not isinstance(upsample_block, UpBlock2D):
+                    raise ValueError('Unsupported non-attention up block for low_vram')
+                sample = plain_up(upsample_block, sample, res_samples, emb, upsample_size)
             else:
                 sample = upsample_block(
                     hidden_states=sample,
@@ -1862,9 +1888,9 @@ class UNetFrameConditionModel(
 
         # 6. post-process
         if self.conv_norm_out:
-            sample = self.conv_norm_out(sample)
-            sample = self.conv_act(sample)
-        sample = self.conv_out(sample)
+            sample = framewise(self.conv_norm_out, sample) if low_memory else self.conv_norm_out(sample)
+            sample = framewise(self.conv_act, sample) if low_memory else self.conv_act(sample)
+        sample = framewise(self.conv_out, sample) if low_memory else self.conv_out(sample)
 
         # 7. Reshape back to original shape
         sample = sample.reshape(batch_size, num_frames, *sample.shape[1:])

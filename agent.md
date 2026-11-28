@@ -31,7 +31,7 @@
 | 端点 | 方法 | 说明 |
 |---|---|---|
 | `/api/recommend` | GET | 按显存推荐 `{vram_gb, nf4, resolution, export_size}` |
-| `/api/submit` | POST multipart | 字段 `files`(可多个)+ `resolution/export_size/resolution_depth/steps/seed/attention/activation_chunk_size/vram_limit_gb` + `nf4/tblr_split/no_stage_offload/vram_trace`(`1/0`)→ `{id}` |
+| `/api/submit` | POST multipart | 字段 `files`(可多个)+ `resolution/export_size/resolution_depth/steps/seed/attention/activation_chunk_size/vram_limit_gb` + `nf4/low_vram/frame_microbatch/vae_on_cpu/tblr_split/no_stage_offload/vram_trace`(`1/0`)→ `{id}` |
 | `/api/state` | GET | 全部任务(数组,最新在末尾) |
 | `/api/job/<id>` | GET | 单任务:`status`(queued/running/done/error)、`progress`、`stage`、`results[]`、`log_tail[]` |
 | `/runs/<id>/out/<文件>` | GET | 任务产物静态服务(PSD/PNG/JSON) |
@@ -43,6 +43,8 @@
 显存参数：`activation_chunk_size` 默认 1024，0 关闭；`vram_limit_gb` 留空自动（Windows 为总显存90%），0 取消限额，正数使用 GiB。任务 `memory` 与每图 `<图名>_memory.json` 包含整图 allocated/reserved 峰值、分阶段数据和预算；`reserved - allocated` 不是碎片的直接测量。普通 OOM 清理后允许继续提交，CUDA 上下文损坏时服务会拒绝后续推理并要求重启。
 
 ## 入口 2:CLI(批处理 / 单次调用)
+
+可选 `--low_vram` 仅卸载 LayerDiff 跳连；`--frame_microbatch` 须同时启用前者，进一步节省工作空间但可能产生数值差异；`--vae_on_cpu` 使用 CPU float32 编解码，要求 `decode_batch=1`、`attention=auto`。这些选项与 compile/group_offload/no_stage_offload 冲突，不会改变 Marigold 策略、自动开启 NF4 或降低分辨率。详见 [低显存模式](docs/low_vram.md)。
 ```bat
 python run_infer.py --srcp <图或目录> --save_to_psd --nf4 --resolution 1280 --export_size 2048 --json
 ```

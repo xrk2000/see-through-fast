@@ -11,7 +11,7 @@ from diffusers import StableDiffusionXLPipeline, StableDiffusionPipeline
 from diffusers import DPMSolverMultistepScheduler, DPMSolverSinglestepScheduler, EulerDiscreteScheduler
 from diffusers.utils.outputs import BaseOutput
 
-from modules.layerdiffuse.vae import TransparentVAEDecoder, TransparentVAEEncoder, vae_encode
+from modules.layerdiffuse.vae import TransparentVAEDecoder, TransparentVAEEncoder, vae_encode, cpu_vae_attention
 from .layerdiff3d import UNetFrameConditionModel
 from utils.torch_utils import seed_everything, img2tensor, tensor2img
 
@@ -321,7 +321,9 @@ class KDiffusionStableDiffusionXLPipeline(StableDiffusionXLImg2ImgPipeline):
             fullpage = fullpage[..., :3]
             c_concat = np.concatenate([np.full_like(fullpage[..., :1], fill_value=255), fullpage], axis=2)
             c_concat = img2tensor(c_concat, normalize=True)
-            c_concat = vae_encode(self.vae, self.trans_vae.encoder, c_concat, use_offset=False).to(device=device, dtype=dtype)
+            sampling = {'sample_device': device, 'sample_dtype': dtype} if getattr(self, 'vae_on_cpu', False) else {}
+            with cpu_vae_attention(getattr(self, 'vae_on_cpu', False)):
+                c_concat = vae_encode(self.vae, self.trans_vae.encoder, c_concat, use_offset=False, **sampling).to(device=device, dtype=dtype)
             c_concat = c_concat.to(dtype=dtype)
 
         assert c_concat is not None
@@ -459,10 +461,13 @@ class KDiffusionStableDiffusionXLPipeline(StableDiffusionXLImg2ImgPipeline):
         latents = latents.to(dtype=self.trans_vae.dtype, device=self.trans_vae.device) / self.vae.config.scaling_factor
 
         # OPT: 分 chunk 批量送入透明 VAE 解码,并跳过可视化图
-        res_list, vis_list = self.trans_vae.decoder(
-            self.vae, latents, mask=page_alpha,
-            batch_size=getattr(self, 'decode_batch_size', 4), skip_vis=True
-        )
+        trace = getattr(self, 'memory_trace', None)
+        decode_diagnostics = {'memory_trace': trace, 'phase': stage} if getattr(trace, 'enabled', False) else {}
+        with cpu_vae_attention(getattr(self, 'vae_on_cpu', False)):
+            res_list, vis_list = self.trans_vae.decoder(
+                self.vae, latents, mask=page_alpha,
+                batch_size=getattr(self, 'decode_batch_size', 4), skip_vis=True, **decode_diagnostics
+            )
 
         mark_phase(self, stage + '_postprocess')
         return LayerdiffPipelineOutput(images=res_list, vis_list=vis_list)

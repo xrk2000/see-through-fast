@@ -1,6 +1,7 @@
 from typing import Any, Dict, Optional
 
 import torch
+from .low_vram import enabled as low_vram_enabled, framewise
 import torch.nn.functional as F
 from torch import nn
 
@@ -336,8 +337,11 @@ class Transformer3DModel(LegacyModelMixin, LegacyConfigMixin):
         self.temporal_transformer_blocks = nn.ModuleList(temporal_transformer_blocks)
 
     def _forward_spatial(self, block, hidden_states, **kwargs):
-        if self.training or torch.is_grad_enabled() or self.activation_chunk_size <= 0:
+        if self.training or torch.is_grad_enabled():
             return block(hidden_states, **kwargs)
+        run = framewise if low_vram_enabled(self) else lambda fn, x, **kw: fn(x, **kw)
+        if self.activation_chunk_size <= 0:
+            return run(block, hidden_states, **kwargs)
 
         # Diffusers' FFN helper requires exact divisibility. Use the largest valid
         # chunk up to the configured bound for this block's actual token length.
@@ -351,7 +355,7 @@ class Transformer3DModel(LegacyModelMixin, LegacyConfigMixin):
         previous_size, previous_dim = block._chunk_size, block._chunk_dim
         block.set_chunk_feed_forward(chunk_size, dim=1)
         try:
-            return block(hidden_states, **kwargs)
+            return run(block, hidden_states, **kwargs)
         finally:
             # Do not leave inference settings behind for training or disabled mode.
             block.set_chunk_feed_forward(previous_size, dim=previous_dim)
@@ -436,16 +440,17 @@ class Transformer3DModel(LegacyModelMixin, LegacyConfigMixin):
         batch_size, _, height, width = hidden_states.shape
         residual = hidden_states
 
-        hidden_states = self.norm(hidden_states)
+        low_memory = low_vram_enabled(self)
+        hidden_states = framewise(self.norm, hidden_states) if low_memory else self.norm(hidden_states)
 
         if not self.use_linear_projection:
-            hidden_states = self.proj_in(hidden_states)
+            hidden_states = framewise(self.proj_in, hidden_states) if low_memory else self.proj_in(hidden_states)
             inner_dim = hidden_states.shape[1]
             hidden_states = hidden_states.permute(0, 2, 3, 1).reshape(batch_size, height * width, inner_dim)
         else:
             inner_dim = hidden_states.shape[1]
             hidden_states = hidden_states.permute(0, 2, 3, 1).reshape(batch_size, height * width, inner_dim)
-            hidden_states = self.proj_in(hidden_states)
+            hidden_states = framewise(self.proj_in, hidden_states) if low_memory else self.proj_in(hidden_states)
 
         # 2. Blocks
         n_temporal_iters = 0
@@ -502,9 +507,9 @@ class Transformer3DModel(LegacyModelMixin, LegacyConfigMixin):
             hidden_states = (
                 hidden_states.reshape(batch_size, height, width, inner_dim).permute(0, 3, 1, 2).contiguous()
             )
-            hidden_states = self.proj_out(hidden_states)
+            hidden_states = framewise(self.proj_out, hidden_states) if low_memory else self.proj_out(hidden_states)
         else:
-            hidden_states = self.proj_out(hidden_states)
+            hidden_states = framewise(self.proj_out, hidden_states) if low_memory else self.proj_out(hidden_states)
             hidden_states = (
                 hidden_states.reshape(batch_size, height, width, inner_dim).permute(0, 3, 1, 2).contiguous()
             )

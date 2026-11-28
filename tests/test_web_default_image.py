@@ -118,6 +118,9 @@ def test_frontend_races_and_actual_multipart_bytes_reach_backend(tmp_path):
     assert completed.returncode == 0, completed.stdout + completed.stderr
     captures = json.loads(output.read_text(encoding='utf-8'))
     assert len(captures) >= 10
+    assert {tuple(capture['expectedFlags'][flag] for flag in ('low_vram', 'vae_on_cpu', 'frame_microbatch'))
+            for capture in captures} == {(False, False, False), (True, False, False), (False, True, False),
+                                         (True, True, False), (True, False, True), (True, True, True)}
     app = make_app(tmp_path)
     client = app.test_client()
     for capture in captures:
@@ -129,6 +132,8 @@ def test_frontend_races_and_actual_multipart_bytes_reach_backend(tmp_path):
         job = app.extensions['seethrough_jobs'].jobs[response.get_json()['id']]
         assert job['files'] == [item['name'] for item in capture['expected']]
         assert job['cfg']['resolution'] == 1536
+        for name, enabled in capture['expectedFlags'].items():
+            assert job['cfg'][name] is enabled
         for item in capture['expected']:
             assert (Path(job['dir']) / 'in' / item['name']).read_bytes() == item['bytes'].encode()
     assert app.extensions['seethrough_jobs']._worker is None

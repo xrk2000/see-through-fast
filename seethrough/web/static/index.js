@@ -167,7 +167,7 @@ document.getElementById('go').onclick=async()=>{
   for(const f of fs)fd.append('files',f);
   for(const k of ['resolution','export_size','resolution_depth','steps','seed','attention','activation_chunk_size','vram_limit_gb'])
     fd.append(k,document.getElementById(k).value);
-  for(const k of ['nf4','tblr_split','no_stage_offload','vram_trace'])
+  for(const k of ['nf4','low_vram','vae_on_cpu','frame_microbatch','tblr_split','no_stage_offload','vram_trace'])
     fd.append(k,document.getElementById(k).checked?'1':'0');
   try{
     const r=await fetch('/api/submit',{method:'POST',body:fd});

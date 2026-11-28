@@ -24,7 +24,8 @@ def ensure_on_gpu(name):
 
 
 def build_layerdiff(repo_dir, nf4=False, group_offload=False, offload_blocks=1,
-                    compile_unet=False, component_offload=True, activation_chunk_size=1024):
+                    compile_unet=False, component_offload=True, activation_chunk_size=1024,
+                    low_vram=False, vae_on_cpu=False, frame_microbatch=False):
     return get_default_engine().build_layerdiff(**locals())
 
 def build_marigold(repo_dir, nf4=False, group_offload=False, offload_blocks=1,
@@ -34,7 +35,7 @@ def build_marigold(repo_dir, nf4=False, group_offload=False, offload_blocks=1,
 def run_single_staged(srcp, out_dir, *, nf4, resolution, export_size, resolution_depth, steps,
                       depth_steps, seed, tblr_split=False, decode_batch=1, attention='auto',
                       group_offload=False, group_offload_blocks=1, compile=False,
-                      no_stage_offload=False, model_dir=None,
+                      no_stage_offload=False, low_vram=False, vae_on_cpu=False, frame_microbatch=False, model_dir=None,
                       layerdiff_dir=None, depth_dir=None, save_to_psd=True, progress_cb=None,
                       model_source=None, activation_chunk_size=1024, vram_trace=False, vram_limit_gb=None,
                       disable_progressbar=False, save_intermediate_images=False, _memory_trace=None):

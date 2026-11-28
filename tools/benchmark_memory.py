@@ -57,6 +57,9 @@ def build_parser():
                         help='PyTorch allocation budget in GiB; omitted=application default, 0=unlimited')
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--nf4', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--low_vram', '--low-vram', action='store_true', help='reduce LayerDiff activation memory')
+    parser.add_argument('--frame_microbatch', '--frame-microbatch', action='store_true', help='process frames separately; requires --low_vram and may slightly change output')
+    parser.add_argument('--vae_on_cpu', '--vae-on-cpu', action='store_true', help='run LayerDiff VAEs on CPU in float32 (requires --attention auto)')
     parser.add_argument('--activation-chunk-size', type=nonnegative_int, default=1024)
     parser.add_argument('--attention', default='auto', choices=('auto', 'sdpa_flash', 'sdpa_cudnn', 'sage', 'flash'))
     parser.add_argument('--repeat', type=positive_int, default=1, help='repeat all inputs/resolutions within the same engine')
@@ -121,6 +124,8 @@ def run_benchmark(args, engine_factory=None):
                         # The engine owns stage resets and aggregates complete-image peaks.
                         with closing(engine.run_single_staged(
                             str(image), str(case_dir), nf4=args.nf4, resolution=resolution,
+                            low_vram=args.low_vram, vae_on_cpu=args.vae_on_cpu,
+                            frame_microbatch=args.frame_microbatch,
                             export_size=args.export_size, resolution_depth=args.resolution_depth,
                             steps=args.steps, depth_steps=args.depth_steps, seed=args.seed,
                             model_dir=args.model_dir, attention=args.attention,

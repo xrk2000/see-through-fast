@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import torch.nn as nn
 import torch
 import cv2
@@ -13,6 +14,21 @@ from diffusers.models.autoencoders.vae import DiagonalGaussianDistribution
 
 
 from utils.cv import pad_rgb, checkerboard
+
+
+@contextmanager
+def cpu_vae_attention(enabled=False):
+    if not enabled:
+        yield
+        return
+    try:
+        from torch.nn.attention import sdpa_kernel, SDPBackend
+    except ImportError as error:
+        raise RuntimeError('vae_on_cpu requires PyTorch with the CPU flash SDPA backend') from error
+    # A math fallback may allocate 16-32 GiB score matrices at 2048 resolution.
+    # Prefer a clear unsupported-kernel error over silently exhausting host RAM.
+    with sdpa_kernel(SDPBackend.FLASH_ATTENTION):
+        yield
 
 
 class LatentTransparencyOffsetEncoder(torch.nn.Module):
@@ -203,11 +219,16 @@ class TransparentVAEDecoder(torch.nn.Module):
         # The former augmentation loop stopped after the identity transform.
         return self.estimate_single_pass(pixel, latent, rgb_cond=rgb_cond).clip(0, 1)
 
-    def _decode_chunk(self, sd_vae, latent, return_type, rgb_cond, mask, return_rgb, skip_vis):
+    def _decode_chunk(self, sd_vae, latent, return_type, rgb_cond, mask, return_rgb, skip_vis,
+                      memory_trace=None, phase='decode'):
         # Keep per-chunk device temporaries out of the outer loop's scope.
+        if memory_trace is not None:
+            memory_trace.begin(phase + '_sd_vae')
         pixel = sd_vae.decode(latent).sample
         pixel = (pixel * 0.5 + 0.5).to(self.dtype)
         latent_c = latent.to(self.dtype)
+        if memory_trace is not None:
+            memory_trace.begin(phase + '_transparent_vae')
         y = self.estimate_augmented(pixel, latent_c, rgb_cond=rgb_cond)
         result_list = []
         vis_list = []
@@ -241,7 +262,8 @@ class TransparentVAEDecoder(torch.nn.Module):
         return pixel if return_rgb else None, result_list, vis_list
 
     @torch.no_grad()
-    def forward(self, sd_vae, latent, return_type='numpy', rgb_cond=None, mask=None, return_rgb=False, batch_size=4, skip_vis=False):
+    def forward(self, sd_vae, latent, return_type='numpy', rgb_cond=None, mask=None, return_rgb=False, batch_size=4, skip_vis=False,
+                memory_trace=None, phase='decode'):
         # OPT: sd_vae 解码与 UNet1024 估计分 chunk 批处理;skip_vis 时跳过可视化图
         result_list = []
         vis_list = []
@@ -252,7 +274,8 @@ class TransparentVAEDecoder(torch.nn.Module):
         for st in range(0, n, bs):
             ed = min(st + bs, n)
             pixel, results, visuals = self._decode_chunk(
-                sd_vae, latent[st:ed], return_type, rgb_cond, mask, return_rgb, skip_vis
+                sd_vae, latent[st:ed], return_type, rgb_cond, mask, return_rgb, skip_vis,
+                memory_trace=memory_trace, phase=phase
             )
             if return_rgb:
                 pixel_list.append(pixel)
@@ -279,7 +302,7 @@ class TransparentVAEEncoder(torch.nn.Module):
     def dtype(self):
         return next(self.parameters()).dtype
 
-    def encode(self, tensor, sd_vae, use_offset=True):
+    def encode(self, tensor, sd_vae, use_offset=True, sample_device=None, sample_dtype=None):
         '''
         tensor: shape(b c h w), argb range [0, 1]
         '''
@@ -291,6 +314,10 @@ class TransparentVAEEncoder(torch.nn.Module):
             offset_feed = tensor
             offset = self.model(offset_feed) * self.alpha
             latent = dist_sample_deterministic(dist=latent_dist, perturbation=offset)
+        elif sample_device is not None:
+            noise = torch.randn(latent_dist.mean.shape, device=sample_device,
+                                dtype=sample_dtype or latent_dist.mean.dtype)
+            latent = dist_sample_deterministic(dist=latent_dist, perturbation=noise)
         else:
             latent = latent_dist.sample()
         return latent
@@ -329,8 +356,10 @@ class TransparentVAE(ModelMixin, ConfigMixin):
 
 
 @torch.inference_mode()
-def vae_encode(vae, trans_vae_encoder: TransparentVAEEncoder, argb_tensor: torch.Tensor, use_offset=True, scale=True) -> torch.Tensor:
-    latent = trans_vae_encoder.encode(argb_tensor.to(dtype=vae.dtype, device=vae.device), vae, use_offset=use_offset)
+def vae_encode(vae, trans_vae_encoder: TransparentVAEEncoder, argb_tensor: torch.Tensor, use_offset=True, scale=True,
+               sample_device=None, sample_dtype=None) -> torch.Tensor:
+    kwargs = {} if sample_device is None else {'sample_device': sample_device, 'sample_dtype': sample_dtype}
+    latent = trans_vae_encoder.encode(argb_tensor.to(dtype=vae.dtype, device=vae.device), vae, use_offset=use_offset, **kwargs)
     if scale:
         latent = latent * vae.config.scaling_factor
     return latent

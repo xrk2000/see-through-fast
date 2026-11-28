@@ -6,7 +6,7 @@ import logging
 import numpy as np
 import torch
 from PIL import Image
-from .config import InferenceConfig
+from .config import InferenceConfig, validate_low_vram_options
 from .events import ProgressEvent
 from .model_store import resolve_model_dir, resolve_repo_dirs
 from .stages.layerdiff import run_layerdiff
@@ -24,7 +24,7 @@ logger = logging.getLogger('seethrough.engine')
 def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_depth, steps,
                       depth_steps, seed, tblr_split=False, decode_batch=1, attention='auto',
                       group_offload=False, group_offload_blocks=1, compile=False,
-                      no_stage_offload=False, model_dir=None,
+                      no_stage_offload=False, low_vram=False, vae_on_cpu=False, frame_microbatch=False, model_dir=None,
                       layerdiff_dir=None, depth_dir=None, save_to_psd=True, progress_cb=None,
                       model_source=None, activation_chunk_size=1024, vram_trace=False, vram_limit_gb=None,
                       disable_progressbar=False, save_intermediate_images=False, _memory_trace=None, on_progress=None):
@@ -42,6 +42,9 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
     progress_cb(pct, note): 阶段 3 子步骤进度回调(pct 为整体百分比 72-91),可选。
     生成器帧持有中间数组,迭代结束后自动释放;CLI 和 WebUI 共用本执行路径。
     '''
+    validate_low_vram_options(low_vram, vae_on_cpu, frame_microbatch=frame_microbatch, compile_unet=compile,
+                              group_offload=group_offload, component_offload=not no_stage_offload,
+                              decode_batch=decode_batch, attention=attention)
     trace = _memory_trace
     budget = trace.configuration.get('budget')
     model_dir, msrc = resolve_model_dir(model_dir)
@@ -54,7 +57,8 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
     stage_offload = (not no_stage_offload) and (not group_offload) and (not compile)
     trace.configuration.update(component_offload=stage_offload,
                                activation_chunk_size=0 if compile else activation_chunk_size)
-    config_key = (osp.abspath(repo_ld), osp.abspath(repo_md), nf4, group_offload, group_offload_blocks, compile, stage_offload)
+    config_key = (osp.abspath(repo_ld), osp.abspath(repo_md), nf4, group_offload,
+                  group_offload_blocks, compile, stage_offload, low_vram, vae_on_cpu, frame_microbatch)
     engine.prepare_cache(config_key)
     if compile and activation_chunk_size:
         logger.info('[memory] torch.compile: activation chunking disabled')
@@ -71,10 +75,14 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
     yield ('stage1-start', None)
     trace.begin('layerdiff_build')
     engine.ensure_on_gpu('layerdiff')
+    layerdiff_options = ({'low_vram': low_vram, 'vae_on_cpu': vae_on_cpu,
+                          'frame_microbatch': frame_microbatch} if low_vram or vae_on_cpu else {})
     pipe_ld = engine.build_layerdiff(repo_ld, nf4=nf4, group_offload=group_offload,
                               offload_blocks=group_offload_blocks, compile_unet=compile,
-                              component_offload=stage_offload, activation_chunk_size=activation_chunk_size)
-    configure_pipeline(pipe_ld, activation_chunk_size, stage_offload, compile, group_offload)
+                              component_offload=stage_offload, activation_chunk_size=activation_chunk_size,
+                              **layerdiff_options)
+    configure_pipeline(pipe_ld, activation_chunk_size, stage_offload, compile, group_offload,
+                       **layerdiff_options)
     pipe_ld.memory_trace = trace
     pipe_ld.step_callback = (lambda substage, current, total: on_progress(ProgressEvent("layerdiff", substage, current, total))) if on_progress else None
     pipe_ld.decode_batch_size = decode_batch
@@ -139,6 +147,9 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
     logger.info(f'[done] {srcname} total {time.time() - t_all:.1f}s')
     trace.mark('complete')
     trace.configuration = {'resolution': resolution, 'nf4': nf4, 'attention': attn_stats,
+                           'low_vram': low_vram, 'vae_on_cpu': vae_on_cpu, 'frame_microbatch': frame_microbatch,
+                           'seed': seed, 'steps': steps, 'depth_steps': depth_steps,
+                           'resolution_depth': resolution_depth,
                            'activation_chunk_size': 0 if compile else activation_chunk_size,
                            'component_offload': stage_offload,
                            'vram_limit_gb': vram_limit_gb, 'budget': budget}

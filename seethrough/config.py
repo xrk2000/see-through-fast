@@ -12,6 +12,9 @@ SUBMIT_PARAMETER_SCHEMA = {
     'seed': {'type': 'integer'},
     'attention': {'type': 'string', 'enum': list(ATTENTION_BACKENDS)},
     'nf4': {'type': 'boolean'},
+    'low_vram': {'type': 'boolean', 'description': 'Reduce LayerDiff activation memory; requires stage offload'},
+    'frame_microbatch': {'type': 'boolean', 'description': 'Process LayerDiff frames separately; requires low_vram=true and may slightly change output'},
+    'vae_on_cpu': {'type': 'boolean', 'description': 'Run LayerDiff VAE encode/decode on CPU in float32 (slower); requires attention=auto'},
     'tblr_split': {'type': 'boolean'},
     'no_stage_offload': {'type': 'boolean'},
     'group_offload': {'type': 'boolean'},
@@ -49,6 +52,9 @@ class InferenceConfig:
     vram_limit_gb: float | None = None
     disable_progressbar: bool = False
     save_intermediate_images: bool = False
+    low_vram: bool = False
+    vae_on_cpu: bool = False
+    frame_microbatch: bool = False
 
     def validate(self):
         for name in ('steps', 'decode_batch', 'group_offload_blocks'):
@@ -82,6 +88,14 @@ class InferenceConfig:
                 raise ValueError('vram_limit_gb must be a finite nonnegative number')
         if self.nf4 is not None and not isinstance(self.nf4, bool):
             raise ValueError('nf4 must be a boolean or None')
+        for name in ('low_vram', 'vae_on_cpu', 'frame_microbatch'):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f'{name} must be a boolean')
+        validate_low_vram_options(self.low_vram, self.vae_on_cpu, frame_microbatch=self.frame_microbatch,
+                                  compile_unet=self.compile,
+                                  group_offload=self.group_offload,
+                                  component_offload=not self.no_stage_offload,
+                                  decode_batch=self.decode_batch, attention=self.attention)
         return self
 
     def resolve(self, recommend, supports_nf4):
@@ -108,6 +122,23 @@ class InferenceConfig:
 
     def as_dict(self):
         return asdict(self)
+
+
+def validate_low_vram_options(low_vram=False, vae_on_cpu=False, *, frame_microbatch=False,
+                              compile_unet=False, group_offload=False, component_offload=True,
+                              decode_batch=1, attention='auto'):
+    if frame_microbatch and not low_vram:
+        raise ValueError('frame_microbatch requires low_vram=True')
+    if vae_on_cpu and decode_batch != 1:
+        raise ValueError('vae_on_cpu requires decode_batch=1 to bound CPU memory')
+    if vae_on_cpu and attention != 'auto':
+        raise ValueError("vae_on_cpu requires attention='auto' for CPU attention support")
+    if not (low_vram or vae_on_cpu):
+        return
+    conflicts = [name for name, enabled in (('compile', compile_unet),
+                 ('group_offload', group_offload), ('no_stage_offload', not component_offload)) if enabled]
+    if conflicts:
+        raise ValueError('low_vram / vae_on_cpu cannot be combined with ' + ', '.join(conflicts))
 
 
 @dataclass(frozen=True)
@@ -157,10 +188,14 @@ def normalize_web_config(form):
         'attention': form.get('attention', 'auto'),
         'activation_chunk_size': chunk, 'vram_limit_gb': budget,
     }
-    for name in ('nf4', 'tblr_split', 'no_stage_offload', 'group_offload', 'compile', 'vram_trace'):
+    for name in ('nf4', 'low_vram', 'vae_on_cpu', 'frame_microbatch', 'tblr_split', 'no_stage_offload', 'group_offload', 'compile', 'vram_trace'):
         cfg[name] = form.get(name) == '1'
     if cfg['attention'] not in ATTENTION_BACKENDS:
         raise ValueError('未知的注意力后端')
     if cfg['depth_steps'] == 0:
         raise ValueError('深度步数必须为正整数或 -1')
+    validate_low_vram_options(cfg['low_vram'], cfg['vae_on_cpu'], frame_microbatch=cfg['frame_microbatch'],
+                              compile_unet=cfg['compile'],
+                              group_offload=cfg['group_offload'],
+                              component_offload=not cfg['no_stage_offload'], attention=cfg['attention'])
     return cfg

@@ -1,8 +1,13 @@
 import torch
+from .config import validate_low_vram_options
 from .runtime.placement import configure_pipeline, prepare_phase, pipe_modules as _pipe_modules
 
 def build_layerdiff(repo_dir, nf4=False, group_offload=False, offload_blocks=1,
-                    compile_unet=False, component_offload=True, activation_chunk_size=1024):
+                    compile_unet=False, component_offload=True, activation_chunk_size=1024,
+                    low_vram=False, vae_on_cpu=False, frame_microbatch=False):
+    validate_low_vram_options(low_vram, vae_on_cpu, frame_microbatch=frame_microbatch,
+                              compile_unet=compile_unet,
+                              group_offload=group_offload, component_offload=component_offload)
     from diffusers import DPMSolverMultistepScheduler
     from modules.layerdiffuse.vae import TransparentVAE
     from modules.layerdiffuse.layerdiff3d import UNetFrameConditionModel
@@ -18,7 +23,8 @@ def build_layerdiff(repo_dir, nf4=False, group_offload=False, offload_blocks=1,
         getattr(pipe, name).to('cuda')
     with torch.no_grad():
         pipe.cache_tag_embeds()
-    configure_pipeline(pipe, activation_chunk_size, component_offload, compile_unet, group_offload)
+    configure_pipeline(pipe, activation_chunk_size, component_offload, compile_unet, group_offload,
+                       low_vram=low_vram, vae_on_cpu=vae_on_cpu, frame_microbatch=frame_microbatch)
     if compile_unet:
         pipe.unet.forward = torch.compile(pipe.unet.forward)
     if group_offload:
