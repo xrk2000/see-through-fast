@@ -1,0 +1,144 @@
+# 配置参考
+
+[返回 README](../README.md) · [接口与集成](api.md) · [低显存模式](low_vram.md)
+
+配置以 [InferenceConfig 与 HTTP 归一化](../seethrough/config.py)、[CLI 参数](../seethrough/cli.py)为准。项目不会自动加载 `.env`；请在启动进程的终端、服务管理器或 MCP 客户端中设置环境变量。
+
+## 入口与默认值
+
+| 入口 | `nf4` / `resolution` / `export_size` 未指定时 | PSD 导出 |
+|---|---|---|
+| CLI / Python 引擎 | 三项中任意一项为 `None` 就查询推荐，仅补齐缺省项 | CLI 须加 `--save_to_psd`；Python 配置默认开启 |
+| HTTP `POST /api/submit` | 固定为 `false` / `2048` / `2048`，不自动查询推荐 | 开启 |
+| Web 页面 | 首页将推荐值填入表单，提交的是表单当前值 | 开启 |
+| MCP `submit` | **只有三项全部未指定或为 `null` 才查询推荐**；任一项显式指定时，其余项采用 HTTP 默认值 | 开启 |
+
+例如 MCP 仅传 `{"nf4": true}` 时，分辨率和导出尺寸均为 `2048`。推荐查询失败时也会使用 HTTP 默认值。希望固定行为时，应显式提供这三项。
+
+[推荐策略](../seethrough/runtime/hardware.py)按设备总显存（GiB，分档前不取整）选择参数。这是配置规则，不是容量保证或性能结论：
+
+| 条件 | `nf4` | `resolution` | `export_size` |
+|---|---|---|---|
+| 无可用 CUDA，或总显存 `< 8` | `true` | 768 | 1024 |
+| `8 ≤ 总显存 < 10` | `true` | 1024 | 1024 |
+| `10 ≤ 总显存 < 14` | `true` | 1280 | 2048 |
+| `14 ≤ 总显存 < 18` | `true` | 1536 | 2048 |
+| 总显存 `≥ 18` | `false` | 2048 | 2048 |
+
+`GET /api/recommend` 返回原始推荐，未验证 NF4 可用性；首页会探测 NF4，不可用时取消勾选。CLI / Python 的自动 NF4 不可用时回退 bf16，显式 `nf4=true` 则报错。MCP 将推荐结果作为显式 HTTP 参数发送，所以推荐 NF4 不等于已通过功能探测。无 CUDA 时返回推荐也不代表支持完整 CPU 推理。
+
+## 推理参数
+
+以下为 CLI / Python 的默认值。CLI 参数使用 `--参数名`；HTTP / MCP 的可用字段及归一化见后表。
+
+| 参数 | 默认值 | 含义与限制 |
+|---|---|---|
+| `nf4` | `None`（自动） | CLI 用 `--nf4` 开启，`--no-nf4` 或 `--bf16` 强制 bf16；`--nf4` 与 `--bf16` 互斥 |
+| `resolution` | `None`（自动） | LayerDiff 推理分辨率，正整数 |
+| `export_size` | `None`（自动） | 导出方形画布尺寸；`0` 保留推理尺寸，不能为负数 |
+| `resolution_depth` | `768` | 深度分辨率，正整数；CLI / Python 的 `-1` 跟随导出画布 |
+| `steps` / `depth_steps` | `30` / `-1` | LayerDiff / 深度步数；正整数，深度 `-1` 使用模型默认值 |
+| `seed` | `42` | 整数随机种子 |
+| `tblr_split` | `false` | 开启左右及头发前后拆分 |
+| `decode_batch` | `1` | 透明 VAE 每批解码帧数，正整数 |
+| `attention` | `auto` | `auto`、`sdpa_flash`、`sdpa_cudnn`、`sage`、`flash` |
+| `activation_chunk_size` | `1024` | 激活分块大小，非负整数；`0` 关闭 |
+| `low_vram` | `false` | 将 LayerDiff UNet 跳连张量卸载到 CPU |
+| `frame_microbatch` | `false` | LayerDiff 逐帧处理，必须同时启用 `low_vram`；可能产生数值差异 |
+| `vae_on_cpu` | `false` | LayerDiff VAE 用 CPU float32 编解码；要求 `decode_batch=1`、`attention=auto` |
+| `group_offload` / `group_offload_blocks` | `false` / `1` | LayerDiff UNet 按组卸载，每组块数为正整数 |
+| `compile` | `false` | 编译两个 UNet；生效时关闭激活分块 |
+| `no_stage_offload` | `false` | 关闭组件 / 阶段卸载，保留管线在 GPU |
+| `vram_limit_gb` | `None` | 进程分配器预算，见下文；有限非负数，单位 GiB |
+| `vram_trace` | `false` | 输出阶段显存诊断日志；关闭时仍收集报告 |
+| `disable_progressbar` | `false` | 关闭推理进度条；Web 工作线程固定开启此选项 |
+| `save_intermediate_images` | `false` | Python 配置名；CLI 对应 `--save_intermediates`，保存图层、深度等中间图 |
+| `save_to_psd` | Python `true`，CLI `false` | 导出主 PSD、深度 PSD 及部件 JSON |
+
+`low_vram` 或 `vae_on_cpu` 均与 `compile`、`group_offload`、`no_stage_offload` 冲突；这些组合直接报错。校验发生在 NF4 自动关闭冲突优化之前，因此不能靠 NF4 消除这类错误。`vae_on_cpu` 可以单独开启，不依赖 `low_vram`。三个低显存开关不会自动改变 NF4、分辨率或 Marigold 策略。
+
+生效的 NF4 会关闭 `compile` 和 `group_offload` 并记录提示。组件 / 阶段卸载仅在 `no_stage_offload`、生效的 `group_offload`、生效的 `compile` 全为假时启用。其他组合未统一禁止，不应假定多个开关叠加就更省显存。
+
+[注意力实现](../seethrough/runtime/attention.py)在可选包缺失或不支持当前输入 / 内核时回退原始 SDPA；OOM 和 CUDA 上下文错误会向上传递。具体优化范围见[低显存模式](low_vram.md)。
+
+## HTTP 与 MCP 参数转换
+
+HTTP 使用 multipart 表单；布尔值只有字符串 `1` 表示真，省略、`0`、`true` 均为假。MCP 接收 JSON 布尔值并转换成 `1` / `0`，保留显式 `false` 和数值 `0`。
+
+| 字段 | HTTP 默认 | 归一化 |
+|---|---|---|
+| `resolution` | 2048 | 正数先向下取 64 的倍数，再限制到 256–4096 |
+| `export_size` | 2048 | 正数先向下取 64 的倍数，再限制到 0–4096 |
+| `resolution_depth` | 768 | 正数先向下取 64 的倍数，再限制到 256–4096；**`-1` 会变为 256** |
+| `steps` | 30 | 限制到 1–200 |
+| `depth_steps` | -1 | 限制到 -1–100，`0` 报错 |
+| `seed` | 42 | 限制到 0–2147483647 |
+| `group_offload_blocks` | 1 | 限制到 1–16 |
+| `activation_chunk_size` | 1024 | 必须能解析为非负整数，否则 400 |
+| `vram_limit_gb` | 空值 / `None` | 空白表示自动，其他值须为有限非负数，否则 400 |
+| `attention` | `auto` | 必须为上述后端之一，否则 400 |
+
+前七个数值字段先执行 `int(float(value))`，无法解析时采用各自默认值。低显存冲突同样在提交时返回 400。HTTP 的 `resolution_depth=-1` 不具备 CLI 的“跟随画布”语义，即使页面选项提供了该值。
+
+HTTP / MCP 可提交的布尔字段为：`nf4`、`low_vram`、`frame_microbatch`、`vae_on_cpu`、`tblr_split`、`no_stage_offload`、`group_offload`、`compile`、`vram_trace`。它们不提供 `decode_batch`、模型目录 / 来源、保存开关或进度条参数；Web 解码批次固定为 1。未识别的 HTTP 字段不参与配置。
+
+## 模型路径与环境变量
+
+[模型解析](../seethrough/model_store.py)规则：显式 `model_dir` > 非空 `SEETHROUGH_MODEL_DIR` > 项目根下 `models/SeeThrough`。CLI / Python 的 `layerdiff_dir`、`depth_dir` 可分别覆盖最终仓库目录；显式覆盖目录不会自动下载，运行时必须存在。相对模型路径按进程当前工作目录解释。
+
+模型来源优先级为显式 `model_source` > 非空 `SEETHROUGH_MODEL_SOURCE` > `auto`，可选 `auto`、`hf`、`modelscope`。仅缺少仓库目录时触发下载，不会仅因目录已存在就验证文件完整性。当前实现中 `auto` **和 `hf`** 都先尝试 Hugging Face，失败后尝试 ModelScope；只有 `modelscope` 限定为单一来源。ModelScope 需要额外安装同名 Python 包。
+
+模型根目录中按精度放置对应的两个 Diffusers 仓库。只需下载实际使用的精度版本，不必一次下载全部四个：
+
+```text
+models/SeeThrough/
+├── seethroughv0.0.2_layerdiff3d/
+├── seethroughv0.0.1_marigold/
+├── seethroughv0.0.2_layerdiff3d_nf4/
+└── seethroughv0.0.1_marigold_nf4/
+```
+
+| 精度 | 图层模型 | 深度模型 |
+|---|---|---|
+| BF16 | [LayerDiff](https://huggingface.co/layerdifforg/seethroughv0.0.2_layerdiff3d) | [Marigold](https://huggingface.co/24yearsold/seethroughv0.0.1_marigold) |
+| NF4 | [LayerDiff NF4](https://huggingface.co/24yearsold/seethroughv0.0.2_layerdiff3d_nf4) | [Marigold NF4](https://huggingface.co/24yearsold/seethroughv0.0.1_marigold_nf4) |
+
+每个目录应保留完整 Diffusers 仓库布局，不能只放一个权重文件。已有模型可通过 `SEETHROUGH_MODEL_DIR` 直接复用。LaMa 补全在首次实际调用时使用 torch hub 下载并缓存 [AnimeMangaInpainting 权重](https://huggingface.co/dreMaz/AnimeMangaInpainting)；它不存放在上述两个管线仓库中。
+
+| 环境变量 | 使用位置与默认行为 |
+|---|---|
+| `SEETHROUGH_MODEL_DIR` | 模型根目录；HTTP / MCP 任务使用 Web 服务进程的环境 |
+| `SEETHROUGH_MODEL_SOURCE` | 下载源；默认 `auto` |
+| `HF_ENDPOINT` | Hugging Face 下载客户端端点，可指定镜像 |
+| `SEETHROUGH_WEBUI` | MCP 目标地址；默认 `http://127.0.0.1:8765` |
+| `SEETHROUGH_MCP_AUTOSTART` | MCP 自动启动；默认开启，仅 `0`、`false`、`False` 关闭 |
+| `SEETHROUGH_PYTHON` | 仅 Windows 启动脚本选择 Python 使用，见下文 |
+| `PYTORCH_ALLOC_CONF` / `PYTORCH_CUDA_ALLOC_CONF` | 已设置任意一个时，项目不覆盖分配器环境 |
+
+[Windows 启动脚本](../start.bat)先切换到项目根；解释器顺序为项目 `.venv` 下的 Python > `SEETHROUGH_PYTHON` > PATH 中的 `python`。默认启动 Web 并打开浏览器，`cli` 转发 CLI 参数，`mcp` 启动 MCP。Web / CLI 模式会检查并在缺失时安装依赖；MCP 模式跳过此检查。`SEETHROUGH_PYTHON` 不决定 MCP 自动启动 Web 所用解释器：后者固定使用 MCP 自身的 `sys.executable`。
+
+[包元数据](../pyproject.toml)要求 Python ≥ 3.10，提供 `web`（Flask）、`nf4`（bitsandbytes）、`dev` 可选依赖，以及 `seethrough`、`seethrough-web`、`seethrough-mcp` 等命令入口。
+
+[Windows CUDA 参考约束](../constraints/windows-cu130.txt) 固定了一组特定平台的依赖版本，并在文件中给出对应安装命令。它是可选的参考组合，不是所有操作系统、显卡或驱动的通用锁文件，也不是使用项目必须采用的 CUDA 版本。应先根据设备安装兼容的 PyTorch，再选择是否采用这份约束。
+
+## 分配器与预算
+
+[分配器 bootstrap](../seethrough/runtime/bootstrap.py)只在 Windows、尚未导入 `torch` 且两个分配器环境变量都未设置时，写入 `PYTORCH_ALLOC_CONF=max_split_size_mb:128`。嵌入调用必须先执行它，见[Python 示例](api.md#python-引擎)。
+
+[显存预算](../seethrough/runtime/budget.py)的 `None` 在 Windows 使用总显存的 90%，其他平台保留已有设置；`0` 恢复全设备额度；正数按 GiB 设置，上限截为设备总量。此预算作用于 PyTorch 进程分配器，不是整机显存占用上限。预算变化时仅清理空闲缓存，不释放仍存活的权重。
+
+## Web 服务与默认图片
+
+直接启动 `python webui.py` 默认监听 `127.0.0.1:8765`，不打开浏览器；可用 `--host`、`--port`、`--open-browser` / `--no-open-browser`。Web CLI 不接受 `--model_dir`、`--default-image` 等推理或图片配置参数。
+
+[create_app](../seethrough/web/app.py)接受设置字典（小写键优先，也接受大写键）或带同名小写属性的对象：
+
+| 设置 | 默认值 | 行为 |
+|---|---|---|
+| `project_root` | 源码推导的项目根 | 解析相对输出目录和默认图片路径 |
+| `runs_dir` | `project_root/webui_runs` | 可设绝对路径；注入 `JobManager` 时以管理器目录为准 |
+| `default_image` | 未设置 | 指定本地 PNG / JPG / JPEG / WebP 文件；无效或文件缺失时不显示 |
+| `recommendation` | 延迟计算 | 仅覆盖首页推荐；不改变 `/api/recommend` 返回值 |
+| `testing` | `false` | Flask 设置 |
+
+默认图片通过 `create_app({"default_image": "example.png"})` 配置，解析后写入 Flask 的 `DEFAULT_IMAGE`。当前没有默认图片环境变量，也没有内置图片自动发现。`GET /api/default-image` 只读取运营者配置的文件，不接受查询参数指定路径；未配置或文件无效返回 404。

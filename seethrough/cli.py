@@ -44,7 +44,7 @@ def parse_args(argv=None):
     parser.add_argument('--activation_chunk_size', type=int, default=1024, help='inference activation chunk bound; 0 disables, default 1024')
     parser.add_argument('--vram_trace', action='store_true', help='print per-stage peak VRAM after each pipeline stage')
     parser.add_argument('--vram_limit_gb', type=float, default=None,
-                        help='本进程显存预算(GiB);默认 Windows 为总显存的90%，其他系统保持现有设置；0 取消限制，超出预算报 CUDA OOM')
+                        help='本进程显存预算(GiB);默认 Windows 为总显存的90%%，其他系统保持现有设置；0 取消限制，超出预算报 CUDA OOM')
     parser.add_argument('--group_offload', action='store_true', help='stream UNet blocks to GPU on demand')
     parser.add_argument('--group_offload_blocks', type=int, default=1, help='blocks per group for group offload (bigger = faster, more VRAM)')
     parser.add_argument('--no_stage_offload', action='store_true', help='keep both pipelines on GPU between stages (better for batches)')
