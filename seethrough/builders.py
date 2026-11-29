@@ -45,6 +45,8 @@ def build_marigold(repo_dir, nf4=False, group_offload=False, offload_blocks=1,
     pipe.text_encoder.to('cuda')
     with torch.no_grad():
         pipe.cache_tag_embeds(unload_textencoders=True)
+    # 深度 VAE 留在 GPU:CPU float32 编解码的耗时代价(~10x)远超显存收益;
+    # 边界回收 + 去噪分帧组已把深度峰值压到预算内
     configure_pipeline(pipe, activation_chunk_size, component_offload, compile_unet, group_offload)
     if compile_unet:
         pipe.unet.forward = torch.compile(pipe.unet.forward)

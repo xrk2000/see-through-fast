@@ -105,5 +105,29 @@ class MemoryBudgetTests(unittest.TestCase):
         self.assertEqual(self.cuda.set_per_process_memory_fraction.call_count, 2)
 
 
+class RecommendTiersTests(unittest.TestCase):
+    def _recommend(self, vram_gb, available=True):
+        import torch
+        from seethrough.runtime import hardware
+        with mock.patch.object(torch.cuda, 'is_available', return_value=available), \
+             mock.patch.object(torch.cuda, 'get_device_properties',
+                               return_value=SimpleNamespace(total_memory=vram_gb * 2**30)):
+            return hardware.recommend_config()
+
+    def test_depth_resolution_follows_capacity_tiers(self):
+        self.assertEqual(self._recommend(6)['resolution_depth'], 512)
+        self.assertEqual(self._recommend(8)['resolution_depth'], 768)
+        self.assertEqual(self._recommend(12)['resolution_depth'], 768)
+        self.assertEqual(self._recommend(16)['resolution_depth'], 768)
+        self.assertEqual(self._recommend(24)['resolution_depth'], 768)
+        self.assertEqual(self._recommend(0, available=False)['resolution_depth'], 512)
+
+    def test_tiers_keep_existing_resolution_and_nf4_rows(self):
+        rec = self._recommend(16)
+        self.assertEqual((rec['nf4'], rec['resolution'], rec['export_size']), (True, 1280, 2048))
+        rec = self._recommend(24)
+        self.assertEqual(rec['nf4'], False)
+
+
 if __name__ == '__main__':
     unittest.main()

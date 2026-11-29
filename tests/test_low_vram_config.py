@@ -71,6 +71,31 @@ def test_frame_microbatch_requires_explicit_low_vram_before_any_model_work():
     assert moves == []
 
 
+@pytest.mark.parametrize('depth,rec_depth,expected', [
+    (None, 512, 512),    # omitted -> recommendation tier
+    (None, None, 768),   # omitted, recommendation silent -> historical default
+    (512, 768, 512),     # explicit user value always wins
+    (-1, 512, -1),       # explicit canvas alignment wins
+])
+def test_resolution_depth_falls_back_to_recommendation(depth, rec_depth, expected):
+    rec = {'nf4': True, 'resolution': 768, 'export_size': 1024}
+    if rec_depth is not None:
+        rec['resolution_depth'] = rec_depth
+    resolved = InferenceConfig(nf4=None, resolution=None, export_size=None,
+                               resolution_depth=depth).resolve(lambda: dict(rec), lambda: True)
+    assert resolved.config.resolution_depth == expected
+    assert InferenceConfig(nf4=False, resolution=768, export_size=1024,
+                           resolution_depth=depth).resolve(lambda: pytest.fail('must not recommend'), lambda: True).config.resolution_depth == (
+        768 if depth is None else depth)
+
+
+def test_resolution_depth_none_validates_and_negative_one_stays():
+    InferenceConfig(resolution_depth=None).validate()
+    InferenceConfig(resolution_depth=-1).validate()
+    with pytest.raises(ValueError, match='resolution_depth'):
+        InferenceConfig(resolution_depth=0).validate()
+
+
 def test_legacy_nf4_group_and_compile_policy_remains():
     resolved = InferenceConfig(nf4=True, compile=True, group_offload=True).resolve(
         lambda: {'resolution': 2048, 'export_size': 2048}, lambda: True)
@@ -293,13 +318,20 @@ def test_backend_flags_cache_and_metadata_keep_marigold_unchanged(monkeypatch, t
     assert build_calls[2][1]['low_vram'] is True and build_calls[2][1]['vae_on_cpu'] is False
     assert build_calls[4][1]['vae_on_cpu'] is True and build_calls[4][1]['frame_microbatch'] is False
     assert build_calls[6][1]['frame_microbatch'] is True
-    for name, kwargs in build_calls:
+    modes = [(False, False, False), (True, False, False), (True, True, False), (True, True, True), (False, False, False)]
+    for _name, kwargs in build_calls:
         assert kwargs['component_offload'] is True
-        if name == 'marigold':
-            assert all(flag not in kwargs for flag in ('low_vram', 'vae_on_cpu', 'frame_microbatch'))
+    for _mode, (_name, kwargs) in zip(modes, build_calls[1::2]):
+        # Marigold builds (odd indices): the depth pipeline keeps its own accuracy
+        # and placement policy; the low-VRAM switches stay LayerDiff-only because
+        # CPU storage / CPU float32 VAE cost far more time than VRAM on the 23-frame
+        # depth stage (~10x measured). Peak there is handled by boundary flush and
+        # denoise frame-group chunking instead.
+        assert not any(key in kwargs for key in ('low_vram', 'vae_on_cpu', 'frame_microbatch'))
     for name, args, kwargs in configs:
         if name == 'marigold':
-            assert not kwargs and args[1] is True
+            assert not kwargs
+            assert args[1] is True
 
 
 @pytest.mark.parametrize('frame_option', ['--frame_microbatch', '--frame-microbatch'])

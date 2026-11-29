@@ -15,7 +15,7 @@ def test_cli_auto_defaults_and_explicit_zero_are_distinct():
         return {'nf4': True, 'resolution': 1536, 'export_size': 2048}
     auto = InferenceConfig().resolve(recommend, lambda: True).config
     assert (auto.nf4, auto.resolution, auto.export_size) == (True, 1536, 2048)
-    explicit = InferenceConfig(nf4=False, resolution=768, export_size=0, vram_limit_gb=0)
+    explicit = InferenceConfig(nf4=False, resolution=768, export_size=0, vram_limit_gb=0, resolution_depth=768)
     actual = explicit.resolve(recommend, lambda: (_ for _ in ()).throw(AssertionError('NF4 should not be probed'))).config
     assert actual == explicit and actual.export_size == 0 and actual.vram_limit_gb == 0
     assert calls == [1]

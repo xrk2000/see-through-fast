@@ -88,6 +88,8 @@ def stage_tree(stage, root=None):
             continue
         if path.suffix == '.pyc':
             continue
+        if path.suffix == '.log':
+            continue
         if path.name in DEV_ONLY_FILES:
             continue
         shutil.copy2(path, stage / path.name)

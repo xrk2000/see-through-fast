@@ -1,4 +1,6 @@
 """Component placement for sequential inference, independent of weight precision."""
+import gc
+
 import torch
 from ..config import validate_low_vram_options
 
@@ -53,6 +55,12 @@ def prepare_phase(pipe, phase):
                 module.to(device='cpu', dtype=torch.float32)
         elif name not in active:
             module.to('cpu')
+    # Return the previous phase's cached allocator segments to CUDA before the
+    # active weights land: without this the caching allocator keeps multi-GB of
+    # idle segments across phase boundaries, inflating reserved (and tripping
+    # the per-process budget) far above live allocation.
+    gc.collect()
+    torch.cuda.empty_cache()
     for name, module in modules:
         if name in active and not (cpu_vae and name in ('vae', 'trans_vae')):
             module.to(pipe.execution_device)

@@ -116,6 +116,54 @@ def test_prepare_phase_releases_inactive_before_loading_and_preserves_nf4(phase,
         assert module.is_loaded_in_4bit
 
 
+def test_prepare_phase_returns_idle_segments_to_cuda_before_upload(monkeypatch):
+    order = []
+    monkeypatch.setattr(torch.cuda, 'empty_cache', lambda: order.append(('clear',)))
+    pipe, _moves = fake_pipe()
+    for _name, module in placement.pipe_modules(pipe):
+        original = module.to
+        def make_wrapper(original):
+            def wrapper(*args, **kwargs):
+                order.append(('move', module.name, str(args[0] if args else kwargs.get('device'))))
+                return original(*args, **kwargs)
+            return wrapper
+        module.to = make_wrapper(original)
+    placement.configure_pipeline(pipe, activation_chunk_size=1024, component_offload=True)
+    placement.prepare_phase(pipe, 'denoise')
+    kinds = [event[0] for event in order]
+    assert kinds.count('clear') == 1, 'exactly one allocator flush per phase boundary'
+    clear_index = kinds.index('clear')
+    assert set(event[2] for event in order[:clear_index] if event[0] == 'move') == {'cpu'}
+    assert set(event[2] for event in order[clear_index + 1:] if event[0] == 'move') == {'cuda'}
+
+
+def test_cpu_vae_pipe_keeps_vae_on_cpu_in_float32(monkeypatch):
+    clears = []
+    monkeypatch.setattr(torch.cuda, 'empty_cache', lambda: clears.append(1))
+    moves = []
+    class CpuVae:
+        dtype = torch.bfloat16
+        def to(self, *args, **kwargs):
+            moves.append(('vae', args[0] if args else kwargs.get('device'), kwargs.get('dtype')))
+            self.dtype = kwargs.get('dtype', self.dtype)
+            return self
+    unet_moves = []
+    pipe = SimpleNamespace(unet=FakeModule('unet', unet_moves), vae=CpuVae())
+    pipe.text_encoder = torch.nn.Identity()
+    pipe.text_encoder_2 = torch.nn.Identity()
+    placement.configure_pipeline(pipe, activation_chunk_size=1024, component_offload=True, vae_on_cpu=True)
+    assert pipe.vae_on_cpu and pipe.component_offload
+    for phase in ('encode', 'denoise', 'decode'):
+        placement.prepare_phase(pipe, phase)
+    # The VAE never leaves the CPU; once cast, it is never re-cast.
+    assert [device for _, device, _ in moves] == ['cpu', 'cpu', 'cpu']
+    assert moves[0][2] == torch.float32 and moves[1][2] is None and moves[2][2] is None
+    assert pipe.vae.dtype == torch.float32
+    # The UNet is on the GPU only during denoising.
+    assert unet_moves == [('unet', 'cpu'), ('unet', 'cuda'), ('unet', 'cpu')]
+    assert clears == [1, 1, 1]
+
+
 @pytest.mark.parametrize("compile_unet,group_offload", [(True, False), (False, True), (True, True)])
 def test_compile_or_group_offload_disables_component_placement(compile_unet, group_offload):
     pipe, moves = fake_pipe()

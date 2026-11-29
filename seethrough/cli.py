@@ -29,7 +29,8 @@ def parse_args(argv=None):
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--resolution', type=int, default=None, help='layerdiff inference resolution;默认按显存自动(1280/2048)')
     parser.add_argument('--export_size', type=int, default=None, help='导出 PSD 画布(Live2D:1024/2048);0=同推理分辨率;默认按显存自动')
-    parser.add_argument('--resolution_depth', type=int, default=768, help='depth model resolution, -1 to align with canvas')
+    parser.add_argument('--resolution_depth', type=int, default=None,
+                        help='depth model resolution;默认按显存自动(≥8GB 取 768,<8GB 取 512),-1 对齐画布')
     parser.add_argument('--steps', type=int, default=30, help='layerdiff denoising steps')
     parser.add_argument('--depth_steps', type=int, default=-1, help='depth denoising steps, -1 = model default (4)')
     parser.add_argument('--save_to_psd', action='store_true')
@@ -40,7 +41,7 @@ def parse_args(argv=None):
     parser.add_argument('--nf4', action=argparse.BooleanOptionalAction, default=None,
                         help='use NF4 quantized model repos (--nf4 / --no-nf4);默认按显存自动')
     parser.add_argument('--low_vram', action='store_true', help='reduce LayerDiff activation memory; requires stage offload')
-    parser.add_argument('--frame_microbatch', action='store_true', help='process LayerDiff frames separately; requires --low_vram and may slightly change output')
+    parser.add_argument('--frame_microbatch', action='store_true', help='process LayerDiff frames separately; requires --low_vram')
     parser.add_argument('--vae_on_cpu', action='store_true', help='run LayerDiff VAE encode/decode on CPU in float32 (slower; requires --decode_batch 1 and --attention auto)')
     parser.add_argument('--decode_batch', type=int, default=1, help='transparent-VAE decode frames per chunk (1 = per-frame, fastest & lowest peak in bf16; higher can help at low resolution)')
     parser.add_argument('--activation_chunk_size', type=int, default=1024, help='inference activation chunk bound; 0 disables, default 1024')

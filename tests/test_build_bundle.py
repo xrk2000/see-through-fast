@@ -90,6 +90,7 @@ def test_stage_tree_skips_dev_only_docs(tmp_path):
     (root / 'docs' / 'structure_validation.md').write_text('开发者文档', encoding='utf-8')
     (root / 'README.md').write_text('readme', encoding='utf-8')
     (root / 'CHANGELOG.md').write_text('开发者文档', encoding='utf-8')
+    (root / 'after_run.log').write_text('运行日志', encoding='utf-8')
 
     stage = tmp_path / 'stage'
     stage.mkdir()
@@ -99,4 +100,5 @@ def test_stage_tree_skips_dev_only_docs(tmp_path):
     assert 'README.md' in staged
     assert 'docs/configuration.md' in staged
     assert 'seethrough/engine.py' in staged
+    assert 'after_run.log' not in staged
     assert not (staged & bb.DEV_ONLY_FILES)

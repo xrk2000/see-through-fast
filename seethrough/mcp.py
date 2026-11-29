@@ -125,13 +125,13 @@ def tool_submit(a):
             raise FileNotFoundError(osp.abspath(p))
     # 未显式指定的关键参数按本机显存推荐补齐(直连 HTTP API 时 nf4 缺省为 bf16,16GB 卡易 OOM)
     rec = {}
-    if not any(a.get(k) is not None for k in ('nf4', 'resolution', 'export_size')):
+    if not any(a.get(k) is not None for k in ('nf4', 'resolution', 'export_size', 'resolution_depth')):
         try:
             rec = _http('GET', '/api/recommend', timeout=15)
         except Exception:
             rec = {}
     a = dict(a)
-    for k in ('nf4', 'resolution', 'export_size'):
+    for k in ('nf4', 'resolution', 'export_size', 'resolution_depth'):
         if a.get(k) is None and k in rec:
             a[k] = rec[k]
     boundary = uuid.uuid4().hex

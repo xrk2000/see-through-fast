@@ -325,8 +325,10 @@ class MarigoldDepthPipeline(DiffusionPipeline):
             ncls = img_list_tensor.shape[0]
             with torch.no_grad():
                 vae = self.vae
-                # OPT: 分帧块批量 VAE 编码 —— 全量 24 帧单次编码会在画布分辨率产生 >15GB 激活峰值
-                enc_chunk = max(1, int(getattr(self, 'encode_chunk', 4)))
+                # OPT: 分帧块批量 VAE 编码 —— 全量 24 帧单次编码会在画布分辨率产生 >15GB 激活峰值;
+                # 分配器对每块激活会 over-reserve ~1.35x,块越小 reserved 越低(768² 实测:
+                # 4 帧→4.8GiB,2 帧→2.6GiB,1 帧→1.3GiB),耗时不变,默认 2
+                enc_chunk = max(1, int(getattr(self, 'encode_chunk', 2)))
                 lat_parts = []
                 for st in range(0, ncls, enc_chunk):
                     argb_all = pad_rgb_torch(img_list_tensor[st: st + enc_chunk].float(), return_format='argb')
@@ -602,6 +604,8 @@ class MarigoldDepthPipeline(DiffusionPipeline):
             dtype=self.unet.dtype,
             generator=generator,
         )  # [B, 4, h, w]
+        # CPU VAE encodes in float32; keep the condition latent in the UNet dtype.
+        cond_latent = cond_latent.to(dtype=target_latent.dtype)
 
         # Batched empty text embedding
         if self.empty_text_embed is None:
@@ -613,23 +617,40 @@ class MarigoldDepthPipeline(DiffusionPipeline):
         iterable = enumerate(timesteps)
 
         batch_empty_text_embed = batch_empty_text_embed.to(device=target_latent.device, dtype=target_latent.dtype)
+        # 分帧组调用 UNet(0=全部帧一次调用,行为不变)。帧在 UNet 内被摊平为 batch 维
+        # (layerdiff3d forward 的 reshape),帧间无注意力/状态依赖,分组与整批 bit 级一致;
+        # 低显存下把 batch 相关激活(注意力投影、norm 缓冲)按组缩小。
+        denoise_chunk = 0 if not is_3d else max(0, int(getattr(self, 'denoise_chunk', 0)))
         with self.progress_bar(total=num_inference_steps) as progress_bar:
             for i, t in iterable:
                 unet_input = torch.cat(
                     [cond_latent, target_latent], dim=1
                 )  # this order is important
 
-                if is_3d:
-                    unet_input = unet_input[None]
-            
-                # predict the noise residual
-                noise_pred = self.unet(
-                    unet_input, t, encoder_hidden_states=batch_empty_text_embed
-                ).sample  # [B, 4, h, w]
-                del unet_input
-
-                if is_3d:
-                    noise_pred = noise_pred[0]
+                if is_3d and denoise_chunk > 0 and b > denoise_chunk:
+                    preds = []
+                    for st in range(0, b, denoise_chunk):
+                        ed = min(st + denoise_chunk, b)
+                        chunk = self.unet(
+                            unet_input[st:ed][None], t,
+                            encoder_hidden_states=batch_empty_text_embed[st:ed],
+                        ).sample[0]  # [g, 4, h, w]
+                        preds.append(chunk)
+                        del chunk
+                    noise_pred = torch.cat(preds, dim=0)  # [B, 4, h, w]
+                    del preds, unet_input
+                else:
+                    if is_3d:
+                        unet_input = unet_input[None]
+                        # predict the noise residual; [0] drops the [1, B, ...] frame wrapper
+                        noise_pred = self.unet(
+                            unet_input, t, encoder_hidden_states=batch_empty_text_embed
+                        ).sample[0]  # [B, 4, h, w]
+                    else:
+                        noise_pred = self.unet(
+                            unet_input, t, encoder_hidden_states=batch_empty_text_embed
+                        ).sample  # [B, 4, h, w]
+                    del unet_input
 
                 # compute the previous noisy sample x_t -> x_t-1
                 target_latent = self.scheduler.step(

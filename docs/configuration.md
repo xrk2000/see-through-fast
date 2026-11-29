@@ -8,22 +8,22 @@
 
 | 入口 | `nf4` / `resolution` / `export_size` 未指定时 | PSD 导出 |
 |---|---|---|
-| CLI / Python 引擎 | 三项中任意一项为 `None` 就查询推荐，仅补齐缺省项 | CLI 须加 `--save_to_psd`；Python 配置默认开启 |
+| CLI / Python 引擎 | 三项中任意一项为 `None` 就查询推荐，仅补齐缺省项（`resolution_depth` 随之补齐，无需单独缺省） | CLI 须加 `--save_to_psd`；Python 配置默认开启 |
 | HTTP `POST /api/submit` | 固定为 `false` / `2048` / `2048`，不自动查询推荐 | 开启 |
 | Web 页面 | 首页将推荐值填入表单，提交的是表单当前值 | 开启 |
-| MCP `submit` | **只有三项全部未指定或为 `null` 才查询推荐**；任一项显式指定时，其余项采用 HTTP 默认值 | 开启 |
+| MCP `submit` | **只有 `nf4` / `resolution` / `export_size` / `resolution_depth` 全部未指定或为 `null` 才查询推荐**；任一项显式指定时，其余项采用 HTTP 默认值 | 开启 |
 
 例如 MCP 仅传 `{"nf4": true}` 时，分辨率和导出尺寸均为 `2048`。推荐查询失败时也会使用 HTTP 默认值。希望固定行为时，应显式提供这三项。
 
 [推荐策略](../seethrough/runtime/hardware.py)按设备总显存（GiB，分档前不取整）选择参数。这是配置规则，不是容量保证或性能结论：
 
-| 条件 | `nf4` | `resolution` | `export_size` |
-|---|---|---|---|
-| 无可用 CUDA，或总显存 `< 8` | `true` | 768 | 1024 |
-| `8 ≤ 总显存 < 10` | `true` | 1024 | 1024 |
-| `10 ≤ 总显存 < 14` | `true` | 1280 | 2048 |
-| `14 ≤ 总显存 < 18` | `true` | 1280 | 2048 |
-| 总显存 `≥ 18` | `false` | 1280 | 2048 |
+| 条件 | `nf4` | `resolution` | `export_size` | `resolution_depth` |
+|---|---|---|---|---|
+| 无可用 CUDA，或总显存 `< 8` | `true` | 768 | 1024 | 512 |
+| `8 ≤ 总显存 < 10` | `true` | 1024 | 1024 | 768 |
+| `10 ≤ 总显存 < 14` | `true` | 1280 | 2048 | 768 |
+| `14 ≤ 总显存 < 18` | `true` | 1280 | 2048 | 768 |
+| 总显存 `≥ 18` | `false` | 1280 | 2048 | 768 |
 
 默认推理分辨率对齐 See-through 上游默认值 1280；显存充足的档位不再自动上调，想要更高分辨率时手动选择（▲▼ 步进或下拉）。
 
@@ -38,7 +38,7 @@
 | `nf4` | `None`（自动） | CLI 用 `--nf4` 开启，`--no-nf4` 或 `--bf16` 强制 bf16；`--nf4` 与 `--bf16` 互斥 |
 | `resolution` | `None`（自动） | LayerDiff 推理分辨率，正整数 |
 | `export_size` | `None`（自动） | 导出方形画布尺寸；`0` 保留推理尺寸，不能为负数 |
-| `resolution_depth` | `768` | 深度分辨率，正整数；CLI / Python 的 `-1` 跟随导出画布 |
+| `resolution_depth` | `None`（自动：<8 GB 取 512，其余 768） | 深度分辨率，正整数；CLI / Python 的 `-1` 跟随导出画布 |
 | `steps` / `depth_steps` | `30` / `-1` | LayerDiff / 深度步数；正整数，深度 `-1` 使用模型默认值 |
 | `seed` | `42` | 整数随机种子 |
 | `lr_split` | `false` | 左/右拆分（手臂 / 眼睛 / 眉毛 / 耳朵） |
@@ -47,7 +47,7 @@
 | `decode_batch` | `1` | 透明 VAE 每批解码帧数，正整数 |
 | `attention` | `auto` | `auto`、`sdpa_flash`、`sdpa_cudnn`、`sage`、`flash` |
 | `activation_chunk_size` | `1024` | 激活分块大小，非负整数；`0` 关闭 |
-| `low_vram` | `false` | 将 LayerDiff UNet 跳连张量卸载到 CPU |
+| `low_vram` | `false` | 将 LayerDiff UNet 跳连张量卸载到 CPU；开启时深度去噪也按 8 帧/组调用（bit 级一致） |
 | `frame_microbatch` | `false` | LayerDiff 逐帧处理，必须同时启用 `low_vram`；可能产生数值差异 |
 | `vae_on_cpu` | `false` | LayerDiff VAE 用 CPU float32 编解码；要求 `decode_batch=1`、`attention=auto` |
 | `group_offload` / `group_offload_blocks` | `false` / `1` | LayerDiff UNet 按组卸载，每组块数为正整数 |
@@ -59,7 +59,7 @@
 | `save_intermediate_images` | `false` | Python 配置名；CLI 对应 `--save_intermediates`，保存图层、深度等中间图 |
 | `save_to_psd` | Python `true`，CLI `false` | 导出主 PSD、深度 PSD 及部件 JSON |
 
-`low_vram` 或 `vae_on_cpu` 均与 `compile`、`group_offload`、`no_stage_offload` 冲突；这些组合直接报错。校验发生在 NF4 自动关闭冲突优化之前，因此不能靠 NF4 消除这类错误。`vae_on_cpu` 可以单独开启，不依赖 `low_vram`。三个低显存开关不会自动改变 NF4、分辨率或 Marigold 策略。
+`low_vram` 或 `vae_on_cpu` 均与 `compile`、`group_offload`、`no_stage_offload` 冲突；这些组合直接报错。校验发生在 NF4 自动关闭冲突优化之前，因此不能靠 NF4 消除这类错误。`vae_on_cpu` 可以单独开启，不依赖 `low_vram`。三个开关只作用于 LayerDiff 管线（`low_vram` 额外使深度去噪按 8 帧/组调用，bit 级一致）；开关不会自动改变 NF4 或图层分辨率。
 
 生效的 NF4 会关闭 `compile` 和 `group_offload` 并记录提示。组件 / 阶段卸载仅在 `no_stage_offload`、生效的 `group_offload`、生效的 `compile` 全为假时启用。其他组合未统一禁止，不应假定多个开关叠加就更省显存。
 

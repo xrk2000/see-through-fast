@@ -6,14 +6,14 @@ ATTENTION_BACKENDS = ('auto', 'sdpa_flash', 'sdpa_cudnn', 'sage', 'flash')
 SUBMIT_PARAMETER_SCHEMA = {
     'resolution': {'type': 'integer', 'description': 'Layer inference resolution'},
     'export_size': {'type': 'integer', 'description': 'PSD canvas size; 0 keeps inference size'},
-    'resolution_depth': {'type': 'integer', 'description': 'Depth inference resolution'},
+    'resolution_depth': {'type': 'integer', 'description': 'Depth inference resolution; omitted=auto by VRAM (512/768 tiers), -1 matches canvas'},
     'steps': {'type': 'integer', 'minimum': 1},
     'depth_steps': {'type': 'integer', 'minimum': -1},
     'seed': {'type': 'integer'},
     'attention': {'type': 'string', 'enum': list(ATTENTION_BACKENDS)},
     'nf4': {'type': 'boolean'},
     'low_vram': {'type': 'boolean', 'description': 'Reduce LayerDiff activation memory; requires stage offload'},
-    'frame_microbatch': {'type': 'boolean', 'description': 'Process LayerDiff frames separately; requires low_vram=true and may slightly change output'},
+    'frame_microbatch': {'type': 'boolean', 'description': 'Process LayerDiff UNet frames separately; requires low_vram=true'},
     'vae_on_cpu': {'type': 'boolean', 'description': 'Run LayerDiff VAE encode/decode on CPU in float32 (slower); requires attention=auto'},
     'tblr_split': {'type': 'boolean', 'description': 'Legacy: enables both left/right and hair front/back splits'},
     'lr_split': {'type': 'boolean', 'description': 'Split arms/eyes/ears into left/right parts'},
@@ -33,7 +33,7 @@ class InferenceConfig:
     nf4: bool | None = None
     resolution: int | None = None
     export_size: int | None = None
-    resolution_depth: int = 768
+    resolution_depth: int | None = None
     steps: int = 30
     depth_steps: int = -1
     seed: int = 42
@@ -67,7 +67,7 @@ class InferenceConfig:
                 raise ValueError(f'{name} must be a positive integer')
         for name in ('resolution', 'export_size', 'resolution_depth', 'depth_steps', 'seed', 'activation_chunk_size'):
             value = getattr(self, name)
-            if value is None and name in ('resolution', 'export_size'):
+            if value is None and name in ('resolution', 'export_size', 'resolution_depth'):
                 continue
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ValueError(f'{name} must be an integer')
@@ -75,7 +75,7 @@ class InferenceConfig:
             raise ValueError('resolution must be positive')
         if self.export_size is not None and self.export_size < 0:
             raise ValueError('export_size must be nonnegative')
-        if self.resolution_depth != -1 and self.resolution_depth <= 0:
+        if self.resolution_depth is not None and self.resolution_depth != -1 and self.resolution_depth <= 0:
             raise ValueError('resolution_depth must be positive or -1')
         if self.depth_steps != -1 and self.depth_steps <= 0:
             raise ValueError('depth_steps must be positive or -1')
@@ -114,7 +114,9 @@ class InferenceConfig:
             notices.append('NF4 unavailable; automatic configuration uses bf16')
         effective = replace(self, nf4=nf4,
                             resolution=rec.get('resolution') if self.resolution is None else self.resolution,
-                            export_size=rec.get('export_size') if self.export_size is None else self.export_size)
+                            export_size=rec.get('export_size') if self.export_size is None else self.export_size,
+                            resolution_depth=(rec.get('resolution_depth', 768) if self.resolution_depth is None
+                                              else self.resolution_depth))
         if effective.nf4 and effective.compile:
             notices.append('compile is disabled for NF4')
             effective = replace(effective, compile=False)

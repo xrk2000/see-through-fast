@@ -37,18 +37,20 @@ def recommend_config():
     # 默认推理分辨率对齐 See-through 上游默认值 1280;更高分辨率可手动上调,
     # 小显存档在 1280 之前按容量降档。
     if not torch.cuda.is_available():
-        return {'vram_gb': 0, 'nf4': True, 'resolution': 768, 'export_size': 1024}
+        return {'vram_gb': 0, 'nf4': True, 'resolution': 768, 'export_size': 1024,
+                'resolution_depth': 512}
     vram = torch.cuda.get_device_properties(0).total_memory / 2**30
+    # 深度分辨率与图层分辨率解耦:深度图最终会放大回画布,8GB 档取 512 留足余量
     if vram < 8:
-        rec = {'nf4': True, 'resolution': 768, 'export_size': 1024}
+        rec = {'nf4': True, 'resolution': 768, 'export_size': 1024, 'resolution_depth': 512}
     elif vram < 10:
-        rec = {'nf4': True, 'resolution': 1024, 'export_size': 1024}
+        rec = {'nf4': True, 'resolution': 1024, 'export_size': 1024, 'resolution_depth': 768}
     elif vram < 14:
-        rec = {'nf4': True, 'resolution': 1280, 'export_size': 2048}
+        rec = {'nf4': True, 'resolution': 1280, 'export_size': 2048, 'resolution_depth': 768}
     elif vram < 18:
-        rec = {'nf4': True, 'resolution': 1280, 'export_size': 2048}
+        rec = {'nf4': True, 'resolution': 1280, 'export_size': 2048, 'resolution_depth': 768}
     else:
-        rec = {'nf4': False, 'resolution': 1280, 'export_size': 2048}
+        rec = {'nf4': False, 'resolution': 1280, 'export_size': 2048, 'resolution_depth': 768}
     rec['vram_gb'] = round(vram)
     return rec
 

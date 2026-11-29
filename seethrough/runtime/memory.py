@@ -53,6 +53,11 @@ class MemoryTrace:
             data = self.snapshot()
             self.peak_allocated = max(self.peak_allocated, data['peak_allocated_bytes'])
             self.peak_reserved = max(self.peak_reserved, data['peak_reserved_bytes'])
+            if self.enabled and error is None and os.environ.get('SEETHROUGH_VRAM_SUMMARY'):
+                # 分配器分段明细,排查 reserved 与 allocated 的差额来源(默认关闭)
+                summary = torch.cuda.memory_summary()
+                for line in summary.splitlines()[:28]:
+                    logger.info(f'[vram-summary:{self.label}] {line}')
         else:
             data = {}
         data.update(stage=self.label, seconds=round(time.perf_counter() - self.started, 4))

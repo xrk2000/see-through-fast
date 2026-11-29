@@ -275,6 +275,51 @@ class MarigoldMemoryTests(unittest.TestCase):
             pipe.single_infer(torch.ones(2, 8, 3, 3), 1, torch.Generator(device="cpu").manual_seed(7))
         reset.assert_not_called()
 
+    def test_denoise_frame_chunking_is_bit_identical_to_full_batch(self):
+        # Frames are flattened to the UNet batch axis; chunked calls must be
+        # indistinguishable from the full-batch call (same seed, same output).
+        class InputModel:
+            dtype, device = torch.float32, torch.device("cpu")
+            def __call__(self, x, timestep, encoder_hidden_states):
+                # 3D layout: [1, frames, C, h, w] with per-frame text rows.
+                assert x.shape[1] == encoder_hidden_states.shape[0]
+                noise = x.new_zeros(*x.shape[:-3], 4, *x.shape[-2:])
+                noise[:, :, 0] = x[:, :, 0]  # frame-correlated output
+                return SimpleNamespace(sample=noise)
+        class Scheduler:
+            def set_timesteps(self, steps, device):
+                self.timesteps = torch.arange(steps, device=device)
+            def step(self, noise, t, latent, generator):
+                return SimpleNamespace(prev_sample=latent - noise)
+        class Progress:
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def update(self): pass
+        namespace = {"torch": torch, "UNetFrameConditionModel": InputModel,
+                     "mark_phase": lambda *args: None,
+                     "prepare_phase": lambda pipe, phase: setattr(pipe, "execution_device", torch.device("cpu"))}
+        methods = bind_methods(self, marigold_module, "MarigoldDepthPipeline", ["device", "single_infer"], namespace)
+        def make(chunk):
+            pipe = type("Pipeline", (), methods)()
+            pipe.unet = InputModel()
+            pipe.scheduler = Scheduler()
+            pipe.empty_text_embed = torch.ones(1, 2, 3)
+            pipe.progress_bar = lambda total: Progress()
+            pipe.decode_depth = lambda latent: latent.mean(dim=1, keepdim=True)
+            if chunk:
+                pipe.denoise_chunk = chunk
+            return pipe
+        count, steps = 5, 2
+        cond = torch.randn(count, 8, 3, 3)
+        reference_generator = torch.Generator(device="cpu").manual_seed(9)
+        reference = make(0).single_infer(cond, steps, reference_generator)
+        for chunk in (1, 2, 4, 8, 20):
+            with self.subTest(chunk=chunk):
+                generator = torch.Generator(device="cpu").manual_seed(9)
+                actual = make(chunk).single_infer(cond, steps, generator)
+                self.assertTrue(torch.equal(reference, actual))
+                self.assertTrue(torch.equal(generator.get_state(), reference_generator.get_state()))
+
 
 if __name__ == "__main__":
     unittest.main()
