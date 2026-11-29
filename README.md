@@ -107,9 +107,6 @@ python run_infer.py --srcp images --output output --nf4 --low_vram --resolution 
 | [配置说明](docs/configuration.md) | 参数、默认值、环境变量、模型位置和选项冲突 |
 | [低显存部署](docs/low_vram.md) | NF4、卸载策略、质量与资源取舍、OOM 排查 |
 | [接口说明](docs/api.md) | Python、HTTP、MCP 与自动化调用 |
-| [架构与开发](docs/architecture.md) | 模块职责、资源生命周期、测试和打包 |
-| [性能基准](docs/benchmarks.md) | 独立列出的测试环境、测量结果和验证边界 |
-| [更新记录](CHANGELOG.md) | 面向使用者的功能变化 |
 
 自动化工具可从 [Agent 使用入口](agent.md) 开始。
 

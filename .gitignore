@@ -33,3 +33,9 @@ dist/
 .env
 .idea/
 .vscode/
+
+# 仅本机保留的开发者文档(不进入公开仓库与分发包)
+/CHANGELOG.md
+/docs/architecture.md
+/docs/benchmarks.md
+/docs/structure_validation.md

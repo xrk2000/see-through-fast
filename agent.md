@@ -19,4 +19,4 @@ See-through Fast 将单张插画转换为透明图层、部件深度与 PSD。�
 - 模型目录优先级为显式参数 > `SEETHROUGH_MODEL_DIR` > 项目默认目录。项目不自动读取 `.env`；Web 模型设置来自服务进程环境。默认图片通过应用 settings 配置。
 - 普通 OOM 后可重新提交；工作线程报告 CUDA 上下文损坏时重启 Web。根据结构化状态与错误字段处理故障，不解析日志中的阶段文字。
 
-代码组织见[架构说明](docs/architecture.md)，显存选项细节见[低显存模式](docs/low_vram.md)，具体硬件数据仅见[基准记录](docs/benchmarks.md)。
+显存选项细节见[低显存模式](docs/low_vram.md)；显存与耗时的具体数据因设备差异很大，不作为统一承诺。
