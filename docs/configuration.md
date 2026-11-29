@@ -126,11 +126,12 @@ models/SeeThrough/
 
 决策逻辑在 [tools/cuda_detect.py](../tools/cuda_detect.py)（纯标准库，可单独运行查看结果）；`install_env.bat --cuda 126|128|130` 覆盖自动判断，两个脚本均支持 `--dry-run` 只打印计划。模型下载脚本复用本节的仓库 ID 与目录规则，默认 `modelscope` 源，交互式选择精度（NF4 对 / bf16 对 / 两套 / 仅 LaMa），已存在的仓库自动跳过，可重跑续下。
 
-**全量包（开箱即用）**：`build_bundle.py --full` 把 `.venv`（CUDA 12.8 环境）、独立 CPython（包内 `python/`）与 NF4 模型对一并打包（压缩后约 9.9 GiB、解压约 11 GB），解压后直接 `start.bat`。两点机制：
+**全量包（开箱即用，自行构建）**：`build_bundle.py --full` 把 `.venv`（CUDA 12.8 环境）、独立 CPython（包内 `python/`）与 NF4 模型对一并打包（压缩后约 9.9 GiB、解压约 11 GB），解压后直接 `start.bat`。体积原因，该包**不随本仓库分发**，适合 U 盘或局域网拷贝；GitHub 只发布约 20 MB 的轻量包。三点机制：
 
 - **可移植 venv**：包内 `.venv\Scripts\python.exe` 是解释器副本，stdlib 位置由 `pyvenv.cfg` 的 `home=` 决定。`start.bat` 首启（`:fix_home`）把 `home=` 幂等改写为包内 `python/` 的绝对路径，因此解压到任意目录均可运行；轻量包无 `python/` 目录时自动跳过。
 - **驱动门禁**：`start.bat` 启动前运行 `tools/cuda_detect.py --check`，把当前解释器已装 torch 的 CUDA 运行时（12.6/12.8/13.0）与 `nvidia-smi` 驱动主版本比对（最低要求 560/572/581）；不匹配给出中文错误与驱动升级指引，未装 torch 时放行。CUDA 运行时随 torch 轮子打包，驱动只需"够新"（前向兼容），因此包内不附带显卡驱动。
 - **发行前脱敏**：构建时把 `pyvenv.cfg` 的 `home` 写成占位符，并删除 `.venv\Scripts` 下的控制台脚本与 `activate*`（这些文件写死了构建机的解释器绝对路径，运行时也用不到）；随后流式扫描整个包，一旦发现构建机绝对路径就中止出包。因此全量包不带环境激活脚本——需要额外装包时用 `python -m pip` 或包内 `uv.exe`。
+- **解压**：压缩包超过 4 GB，请用 7-Zip 或 WinRAR 解压（Windows 资源管理器自带解压对超大 zip 不可靠）；目标机预留 ≥ 22 GB，解压后可删掉 zip。
 
 ### WebUI 环境自检
 
