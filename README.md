@@ -20,13 +20,14 @@
 
 ### 一键部署（Windows，推荐）
 
-仓库提供自包含的一键分发包，无需预装 Python：
+仓库提供两档自包含分发包，均无需目标机预装 Python：
 
-```sh
-python tools/build_bundle.py     # 生成 dist/see-through-fast-bundle-<日期>.zip（约 20 MB，含 uv 与源码）
-```
+| 档位 | 生成命令 | 体积 | 适用 |
+|---|---|---|---|
+| 轻量包 | `python tools/build_bundle.py` | ~20 MB | 自行装环境；三步双击，CUDA 版本按本机显卡自动选 |
+| 全量包 | `python tools/build_bundle.py --full --venv <装好的cu128环境>` | ~10 GB | 开箱即用：内置 cu128 环境 + NF4 模型对，解压后只双击 `start.bat` |
 
-把 zip 发给目标机器，解压后三步双击：
+轻量包：把 zip 发给目标机器，解压后三步双击：
 
 | 步骤 | 脚本 | 作用 |
 |---|---|---|
@@ -34,7 +35,11 @@ python tools/build_bundle.py     # 生成 dist/see-through-fast-bundle-<日期>.
 | 2 | [download_models.bat](download_models.bat) | 交互式选择模型精度（NF4 5.4 GB / bf16 12.8 GB / 都下 17.8 GB），ModelScope 下载，默认附带 LaMa 权重 |
 | 3 | [start.bat](start.bat) | 启动 WebUI（自动打开浏览器） |
 
-两个脚本都支持 `--dry-run` 只打印计划；`install_env.bat --cuda 126|128|130` 可手动指定 CUDA 版本。完整指引见包内 [快速开始.md](快速开始.md)。
+全量包：解压后直接双击 `start.bat`。内置的 CUDA 运行时选 **cu128**——40/50 系通吃：CUDA 12.8 起支持 50 系（Blackwell），40 系原生兼容，唯一要求是 **NVIDIA 驱动 ≥ 572.16**（50 系在该驱动以下本就无法工作）。`start.bat` 首启会自动把环境指到包内解释器（解压到任意目录可用），并检查驱动与 torch 的 CUDA 运行时是否匹配；不匹配时给出中文指引。包内不附带显卡驱动：CUDA 运行时已随 torch 轮子打包，驱动只需"够新"（前向兼容），过旧时按提示到 [NVIDIA 驱动页](https://www.nvidia.com/drivers) 升级即可。
+
+全量包压缩后约 **9.9 GiB（10.7 GB）**，解压后约 **11 GB**，建议用 U 盘 / 局域网分发，目标机预留 ≥ 22 GB（解压后删掉 zip 可降到 ≥ 12 GB）。文件超过 4 GB，请用 [7-Zip](https://www.7-zip.org/) 或 WinRAR 解压——Windows 资源管理器自带的解压对这类大包不可靠。
+
+两个安装脚本都支持 `--dry-run` 只打印计划；`install_env.bat --cuda 126|128|130` 可手动指定 CUDA 版本。完整指引见包内 [快速开始.md](快速开始.md)。
 
 ### 手动安装
 
@@ -141,4 +146,8 @@ WebUI 用于本地工作流，当前没有内置身份认证。默认保留回�
 - [See-through](https://github.com/shitagaki-lab/see-through)：模型与基础方法。
 - [ComfyUI-See-through](https://github.com/jtydhr88/ComfyUI-See-through)：参考的集成与推理优化实现。
 
-模型权重的使用条件以各模型仓库的许可证与声明为准。
+## 许可证
+
+上游 [See-through](https://github.com/shitagaki-lab/see-through) 以 **Apache License 2.0** 发布；本项目包含据此衍生的源码，按该许可证要求随附许可全文与声明，见 [LICENSE-See-through.txt](LICENSE-See-through.txt)（分发源码或一键包时须一并保留）。
+
+模型权重的使用条件以各模型仓库的许可证与声明为准；示例图片来源见上节。

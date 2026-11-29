@@ -9,6 +9,7 @@
 用法:
   python tools/cuda_detect.py --quiet    只输出索引 token(如 cu130),供 bat 解析
   python tools/cuda_detect.py --summary  输出一行中文摘要,供 bat 显示
+  python tools/cuda_detect.py --check    校验当前解释器已装 torch 的 CUDA 版本与驱动是否匹配
   python tools/cuda_detect.py            输出 ASCII JSON(机器可读)
 """
 import json
@@ -57,9 +58,40 @@ def decide(smi_line):
     return index, f'GPU {name} 不在 40/50 系验证范围内,按驱动选 {index},如失败请用 --cuda 手动指定'
 
 
+# torch 所用 CUDA 运行时 -> 最低驱动主版本(CUDA 运行时随 wheel 打包,驱动只需"够新":前向兼容)
+MIN_DRIVER = {'12.6': 560, '12.8': 572, '13.0': 581}
+
+
+def check_compat(smi_line, torch_cuda, torch_version):
+    '''返回 (ok, 中文说明):当前驱动是否满足已装 torch 的 CUDA 运行时要求。'''
+    name, driver, major = parse(smi_line)
+    required = MIN_DRIVER.get(torch_cuda)
+    if required is None:
+        return True, f'{name} · 驱动 {driver} · torch {torch_version}(CUDA {torch_cuda},未知最低驱动要求,放行)'
+    if major < required:
+        return False, (f'{name} 的驱动 {driver} 低于 torch {torch_version}(CUDA {torch_cuda})要求的 {required}:'
+                       f'请到 https://www.nvidia.com/drivers 升级最新驱动后重试;'
+                       f'全量包无法用旧驱动降级,可改用轻量包并 install_env.bat --cuda '
+                       f'{126 if torch_cuda == "12.8" else 128}')
+    return True, f'{name} · 驱动 {driver} · torch {torch_version} 匹配'
+
+
+def _main_check(smi_line):
+    '''--check:校验当前解释器已装 torch 的 CUDA 运行时与本机驱动是否匹配(供 start.bat 首启门禁)。
+    torch 未安装时直接放行(由安装流程负责)。'''
+    try:
+        import torch
+    except ImportError:
+        return 0, '[cuda-check] 未安装 torch,跳过匹配检查'
+    cuda = torch.version.cuda or 'unknown'
+    ok, msg = check_compat(smi_line, cuda, torch.__version__)
+    return (0 if ok else 1), f'[cuda-check] {msg}'
+
+
 def main(argv):
     quiet = '--quiet' in argv
     summary = '--summary' in argv
+    check = '--check' in argv
     try:
         line = run_nvidia_smi()
         if line is None:
@@ -72,6 +104,13 @@ def main(argv):
         except UnicodeEncodeError:
             print(f'[cuda-detect] 错误: {e!r}', file=sys.stderr)
         return 1
+    if check:
+        code, msg = _main_check(line)
+        try:
+            print(msg)
+        except UnicodeEncodeError:
+            print(f'{msg!r}')
+        return code
     if quiet:
         print(index)
     elif summary:

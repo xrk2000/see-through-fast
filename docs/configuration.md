@@ -126,6 +126,11 @@ models/SeeThrough/
 
 决策逻辑在 [tools/cuda_detect.py](../tools/cuda_detect.py)（纯标准库，可单独运行查看结果）；`install_env.bat --cuda 126|128|130` 覆盖自动判断，两个脚本均支持 `--dry-run` 只打印计划。模型下载脚本复用本节的仓库 ID 与目录规则，默认 `modelscope` 源，交互式选择精度（NF4 对 / bf16 对 / 两套 / 仅 LaMa），已存在的仓库自动跳过，可重跑续下。
 
+**全量包（开箱即用）**：`build_bundle.py --full` 把 `.venv`（CUDA 12.8 环境）、独立 CPython（包内 `python/`）与 NF4 模型对一并打包（压缩后约 9.9 GiB、解压约 11 GB），解压后直接 `start.bat`。两点机制：
+
+- **可移植 venv**：包内 `.venv\Scripts\python.exe` 是解释器副本，stdlib 位置由 `pyvenv.cfg` 的 `home=` 决定。`start.bat` 首启（`:fix_home`）把 `home=` 幂等改写为包内 `python/` 的绝对路径，因此解压到任意目录均可运行；轻量包无 `python/` 目录时自动跳过。
+- **驱动门禁**：`start.bat` 启动前运行 `tools/cuda_detect.py --check`，把当前解释器已装 torch 的 CUDA 运行时（12.6/12.8/13.0）与 `nvidia-smi` 驱动主版本比对（最低要求 560/572/581）；不匹配给出中文错误与驱动升级指引，未装 torch 时放行。CUDA 运行时随 torch 轮子打包，驱动只需"够新"（前向兼容），因此包内不附带显卡驱动。
+
 ### WebUI 环境自检
 
 WebUI 头部自检条展示 Python 解释器（版本/是否 venv）、CUDA（可用性/显卡/版本）与模型仓库就绪状态（按推荐精度判定 NF4 或 bf16 对是否齐全），数据来自 `GET /api/env`（只检查，不触发下载）。缺失仓库时显示琥珀色告警，悬停可见详情与补救方式（首任务自动下载 / `download_models.bat` 预下 / `SEETHROUGH_MODEL_DIR` 指向已有模型）。

@@ -12,6 +12,11 @@ rem  Docs: README.md / agent.md (Chinese)
 rem ============================================================
 cd /d "%~dp0"
 
+rem ---- full-bundle prep: repair .venv\pyvenv.cfg home to the bundled python/
+rem      BEFORE any python check (on a fresh machine the recorded home is stale
+rem      and would make the venv's python.exe unusable until fixed) ----
+call :fix_home
+
 rem ---- pick python (silent, shared by all modes) ----
 set "PY="
 if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
@@ -30,6 +35,9 @@ if errorlevel 1 (
 if /i "%~1"=="mcp" goto mcp
 
 echo [start] Python: %PY%
+
+rem ---- driver/torch CUDA gate (Chinese message from the tool; passes without torch) ----
+call :drv_gate
 
 rem ---- dependency check (auto-install; mcp mode needs none) ----
 %PY% -c "import torch, flask, tqdm, PIL, cv2, psd_tools" >nul 2>&1
@@ -65,3 +73,31 @@ exit /b %errorlevel%
 :mcp
 %PY% mcp_server.py
 exit /b %errorlevel%
+
+rem ============================================================
+rem  :fix_home  full bundle: rewrite .venv\pyvenv.cfg home to the bundled
+rem  python/ absolute path (the venv's python.exe is an interpreter copy;
+rem  home decides the stdlib location, so it must follow the extracted dir).
+rem  Skipped silently when python/ is absent (lightweight bundle / dev).
+rem ============================================================
+:fix_home
+if not exist ".venv\pyvenv.cfg" exit /b 0
+if not exist "python\python.exe" exit /b 0
+set "STF_WANT=%~dp0python"
+rem  UTF-8 without BOM: CPython reads pyvenv.cfg as UTF-8, and ASCII-only paths stay
+rem  byte-identical. (Set-Content -Encoding ascii would mangle non-ASCII install paths.)
+powershell -NoProfile -Command "$w=$env:STF_WANT;$cfg='.venv\pyvenv.cfg';$t=[IO.File]::ReadAllText($cfg,[Text.Encoding]::UTF8);if($t -notmatch [regex]::Escape($w)){ $t=[regex]::Replace($t,'(?m)^home\s*=.*',('home = '+$w)); [IO.File]::WriteAllText($cfg,$t,(New-Object Text.UTF8Encoding($false))) }"
+exit /b 0
+
+rem ============================================================
+rem  :drv_gate  check driver vs installed torch CUDA runtime (read-only;
+rem  passes when torch is not installed yet). Chinese message from the tool.
+rem ============================================================
+:drv_gate
+%PY% tools\cuda_detect.py --check
+if errorlevel 1 (
+    echo [start] driver/torch CUDA mismatch, fix per the message above.
+    pause
+    exit /b 1
+)
+exit /b 0
