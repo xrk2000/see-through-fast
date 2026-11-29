@@ -86,6 +86,7 @@ Web 使用一个队列和工作线程串行执行任务，模型在任务运行�
 | GET | `/api/default-image` | 运营者配置的图片；未配置或文件无效为 404 |
 | GET | `/examples/<name>` | 仓库 `examples/` 官方示例图；不存在或越界为 404 |
 | GET | `/api/recommend` | `{vram_gb, nf4, resolution, export_size}` |
+| GET | `/api/env` | 环境自检：`{python:{executable,version,venv}, cuda:{available,gpu,torch,error}, model:{dir,origin,source,repos,nf4_ready,bf16_ready,recommended_nf4}}`；只检查不下载 |
 | POST | `/api/submit` | multipart 上传，成功为 `{"id":"任务ID"}`，状态码 200 |
 | GET | `/api/state` | `{"jobs":[],"worker_broken":false,"worker_error":""}` |
 | GET | `/api/job/<jid>` | 单个任务对象；不存在为 404 JSON 错误 |

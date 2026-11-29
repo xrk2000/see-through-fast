@@ -21,6 +21,9 @@
 - 任务进度条阶段占比按实际耗时调整：阶段 1（LayerDiff 图层，含首次加载）占大部分，阶段 2 / 阶段 3 更快推进。
 - 默认推理分辨率对齐 See-through 上游默认值 1280（原先 14–18 GB 档默认 1536、≥18 GB 档默认 2048），更高分辨率可手动上调。
 - WebUI 官方示例缩略图标签改为橙红色文字叠在图片下层（底部渐隐衬底），图片占满整格。
+- Windows 一键分发包：`python tools/build_bundle.py` 生成约 20 MB 的 zip（内置 uv + 全部源码 + 三个 bat），目标机三步双击完成部署：`install_env.bat`（按 GPU 型号/驱动自动选 CUDA 轮子：50 系 cu130/cu128、40 系 cu128/cu126，`--cuda` 可手动指定）→ `download_models.bat`（交互式选 NF4 5.4 GB / bf16 12.8 GB / 两套 17.8 GB，ModelScope 下载，默认附带 LaMa 195 MB，已下自动跳过可续下）→ `start.bat`。详见 [快速开始.md](快速开始.md)。
+- WebUI 头部新增环境自检条：显示 Python 解释器、CUDA 与模型仓库就绪状态（`GET /api/env`，只检查不下载），缺失时琥珀色告警并提示补救方式。
+- LaMa 权重下载地址支持 `SEETHROUGH_LAMA_URL` 环境变量覆盖（懒下载与 `tools/download_models.py` 均生效；脚本默认走 hf-mirror 镜像并预取到 torch hub 缓存）。
 
 ### 修复
 

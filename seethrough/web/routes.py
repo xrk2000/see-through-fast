@@ -140,6 +140,50 @@ def recommend():
     return jsonify(recommend_config())
 
 
+@bp.get('/api/env')
+def env_status():
+    '''环境自检:Python 解释器 + CUDA + 模型仓库就绪情况(WebUI 顶端自检条)。只检查,不触发下载。'''
+    import platform
+    import sys
+    from seethrough.model_store import REPO_IDS, resolve_model_dir, resolve_model_source
+
+    cuda = {'available': False, 'gpu': None, 'torch': None, 'error': None}
+    try:
+        import torch
+        cuda['torch'] = torch.__version__
+        cuda['available'] = bool(torch.cuda.is_available())
+        if cuda['available']:
+            cuda['gpu'] = torch.cuda.get_device_name(0)
+    except Exception as e:  # 无 torch 的纯 Web 环境也要能返回
+        cuda['error'] = str(e)
+
+    model_dir, origin = resolve_model_dir(None)
+    model_dir = Path(model_dir)
+    names = list(REPO_IDS['modelscope'])
+    repos = {
+        name: bool((model_dir / name).is_dir() and any((model_dir / name).iterdir()))
+        for name in names
+    }
+    rec = _recommendation()
+    return jsonify(
+        python={
+            'executable': sys.executable,
+            'version': platform.python_version(),
+            'venv': sys.prefix != sys.base_prefix,
+        },
+        cuda=cuda,
+        model={
+            'dir': str(model_dir),
+            'origin': origin,
+            'source': resolve_model_source(None),
+            'repos': repos,
+            'nf4_ready': all(repos[n] for n in names if n.endswith('_nf4')),
+            'bf16_ready': all(repos[n] for n in names if not n.endswith('_nf4')),
+            'recommended_nf4': bool(rec.get('nf4')),
+        },
+    )
+
+
 @bp.get('/api/state')
 def state():
     jobs = manager()

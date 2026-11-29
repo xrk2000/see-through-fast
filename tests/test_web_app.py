@@ -459,11 +459,40 @@ def test_pages_expose_project_controls(app):
     index_html = client.get('/').get_data(as_text=True)
     assert 'id="importbtn"' in index_html and 'id="import-input"' in index_html
     assert 'id="examples-row"' in index_html and 'id="clear-sel"' in index_html
+    assert 'id="env"' in index_html
     viewer_html = client.get('/viewer/old-job/sample').get_data(as_text=True)
     assert 'id="saveorder"' in viewer_html
     index_js = client.get('/static/index.js').get_data(as_text=True)
     assert '/api/import' in index_js and '/api/project/' in index_js
     assert '/examples/' in index_js and 'indexedDB' in index_js
+    assert '/api/env' in index_js
+
+
+def test_api_env_reports_python_cuda_and_model_state(app, tmp_path, monkeypatch):
+    model_root = tmp_path / 'models'
+    for name, file in (('seethroughv0.0.2_layerdiff3d_nf4', 'unet.safetensors'),
+                       ('seethroughv0.0.1_marigold_nf4', 'model.safetensors')):
+        (model_root / name).mkdir(parents=True)
+        (model_root / name / file).write_bytes(b'weights')
+    monkeypatch.setenv('SEETHROUGH_MODEL_DIR', str(model_root))
+    monkeypatch.delenv('SEETHROUGH_MODEL_SOURCE', raising=False)
+    data = app.test_client().get('/api/env').get_json()
+    assert data['python']['version'] and data['python']['executable']
+    assert isinstance(data['cuda'], dict) and 'available' in data['cuda']
+    model = data['model']
+    assert set(model['repos']) == {'seethroughv0.0.2_layerdiff3d', 'seethroughv0.0.1_marigold',
+                                   'seethroughv0.0.2_layerdiff3d_nf4', 'seethroughv0.0.1_marigold_nf4'}
+    assert model['nf4_ready'] is True and model['bf16_ready'] is False
+    assert model['recommended_nf4'] is True  # REC fixture: nf4
+    assert model['source'] == 'auto'
+    assert model['dir'] == str(model_root)
+
+
+def test_api_env_reports_missing_model_repos(app, tmp_path, monkeypatch):
+    monkeypatch.setenv('SEETHROUGH_MODEL_DIR', str(tmp_path / 'empty'))
+    model = app.test_client().get('/api/env').get_json()['model']
+    assert model['nf4_ready'] is False and model['bf16_ready'] is False
+    assert all(v is False for v in model['repos'].values())
 
 
 def test_examples_route_serves_repo_examples_and_rejects_traversal(app, tmp_path):

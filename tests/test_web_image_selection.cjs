@@ -36,8 +36,20 @@ function delayedCache(){
   }};
   return {indexedDB,saved,finish(files){read.result=files;read.onsuccess()}};
 }
-function page(initial={name:'官方示例.png',url:'/api/default-image'},indexedDB){
+const ALL_REPOS=['seethroughv0.0.2_layerdiff3d','seethroughv0.0.1_marigold',
+  'seethroughv0.0.2_layerdiff3d_nf4','seethroughv0.0.1_marigold_nf4'];
+function envPayload(overrides={}){
+  return {
+    python:{version:'3.12.9',executable:'C:\\proj\\.venv\\Scripts\\python.exe',venv:true},
+    cuda:{available:true,gpu:'NVIDIA GeForce RTX 5080',torch:'2.10.0+cu130',error:null},
+    model:{dir:'D:\\models\\SeeThrough',origin:'环境变量 SEETHROUGH_MODEL_DIR',source:'auto',
+      repos:Object.fromEntries(ALL_REPOS.map(n=>[n,true])),nf4_ready:true,bf16_ready:true,recommended_nf4:true},
+    ...overrides,
+  };
+}
+function page(initial={name:'官方示例.png',url:'/api/default-image'},indexedDB,controlOverrides={}){
   const ids=['jobs','files','image-input','input-previews','fcount','go','default-image-data',
+    'env',
     'importbtn','import-input','examples-row','clear-sel',
     'resolution','res_up','res_down','export_size','resolution_depth','steps','seed','attention',
     'activation_chunk_size','vram_limit_gb',
@@ -47,13 +59,19 @@ function page(initial={name:'官方示例.png',url:'/api/default-image'},indexed
   for(const [id,value] of Object.entries({resolution:'1536',export_size:'2048',resolution_depth:'768',steps:'30',seed:'42',attention:'auto',activation_chunk_size:'1024'}))elements[id].value=value;
   const download=deferred(),body=deferred(),window=new Element();
   const created=[],revoked=[],requests=[],alerts=[],submissions=[],imports=[];
-  const controls={submitOK:true,submitError:false,submitGate:null,examples:new Map()};
+  const controls={submitOK:true,submitError:false,submitGate:null,examples:new Map(),
+    env:envPayload(),envFail:false,envSlow:null,...controlOverrides};
   const context={document:{getElementById:id=>elements[id],createElement:tag=>new Element(tag)},window,indexedDB,
     File,FormData,console,alert:message=>alerts.push(message),setInterval:()=>0,
     URL:{createObjectURL:file=>{const url='blob:'+created.length;created.push({url,file});return url},revokeObjectURL:url=>revoked.push(url)},
     fetch:async(url,options)=>{
       requests.push(url);
       if(url==='/api/state')return {json:async()=>({jobs:[],worker_broken:false})};
+      if(url==='/api/env'){
+        if(controls.envFail)throw Error('offline');
+        if(controls.envSlow)return controls.envSlow.promise;
+        return {ok:true,json:async()=>controls.env};
+      }
       if(url==='/api/default-image')return download.promise;
       if(url==='/api/submit'){
         assert.equal(options.method,'POST');
@@ -252,6 +270,52 @@ test('cached files take priority over the default on an untouched page',async()=
   cache.finish([new File(['cache'],'cache.png')]);await settle();
   assert.deepEqual(names(p),['cache.png']);
   assert.ok(!p.requests.includes('/api/default-image'));
+});
+
+test('env pill reports ready python/cuda/model state',async()=>{
+  const p=page(null);await settle();
+  const pill=p.elements.env;
+  assert.match(pill.textContent,/Python 3\.12\.9 \(\.venv\)/);
+  assert.match(pill.textContent,/CUDA ✓ NVIDIA GeForce RTX 5080/);
+  assert.match(pill.textContent,/模型 NF4 就绪/);
+  assert.ok(pill.classes.has('ok'),'全就绪时是绿色 ok 态');
+  assert.match(pill.title,/D:\\models\\SeeThrough/);
+  assert.match(pill.title,/source|来源 auto/);
+  assert.ok(p.requests.includes('/api/env'));
+});
+
+test('env pill warns with missing-repo detail when the recommended pair is incomplete',async()=>{
+  const p=page(null);
+  p.controls.env=envPayload({model:{
+    ...p.controls.env.model,
+    repos:{'seethroughv0.0.2_layerdiff3d':false,'seethroughv0.0.1_marigold':false,
+      'seethroughv0.0.2_layerdiff3d_nf4':true,'seethroughv0.0.1_marigold_nf4':false},
+    nf4_ready:false,bf16_ready:false,recommended_nf4:true,
+  }});
+  await settle();
+  const pill=p.elements.env;
+  assert.match(pill.textContent,/模型 NF4 缺 1/);
+  assert.ok(pill.classes.has('warn'));
+  assert.match(pill.title,/download_models\.bat/);
+  assert.match(pill.title,/seethroughv0.0.1_marigold_nf4: ✗ 缺失/);
+});
+
+test('env pill reports CUDA unavailable with the torch error',async()=>{
+  const p=page(null);
+  p.controls.env=envPayload({cuda:{available:false,gpu:null,torch:'2.10.0+cu128',error:'no CUDA-capable device'}});
+  await settle();
+  const pill=p.elements.env;
+  assert.match(pill.textContent,/CUDA ✗ 不可用/);
+  assert.ok(pill.classes.has('warn'));
+  assert.match(pill.title,/no CUDA-capable device/);
+});
+
+test('env pill degrades gracefully when /api/env fails',async()=>{
+  const p=page(null,undefined,{envFail:true});
+  await settle();
+  const pill=p.elements.env;
+  assert.equal(pill.textContent,'⚙ 环境检测失败');
+  assert.ok(pill.classes.has('warn'));
 });
 
 test('clear button cancels the selection and hides itself',async()=>{

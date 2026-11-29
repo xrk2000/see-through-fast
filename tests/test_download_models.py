@@ -1,0 +1,108 @@
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_set_definitions():
+    from tools.download_models import REPO_SETS
+    assert REPO_SETS['nf4'] == ('seethroughv0.0.2_layerdiff3d_nf4', 'seethroughv0.0.1_marigold_nf4')
+    assert REPO_SETS['bf16'] == ('seethroughv0.0.2_layerdiff3d', 'seethroughv0.0.1_marigold')
+    assert len(REPO_SETS['both']) == 4
+    assert set(REPO_SETS['both']) == set(REPO_SETS['nf4']) | set(REPO_SETS['bf16'])
+
+
+def test_lama_url_env_override(monkeypatch):
+    from tools import download_models as dm
+    monkeypatch.setenv(dm.LAMA_URL_ENV, 'https://example.org/custom.ckpt')
+    assert dm.lama_url() == 'https://example.org/custom.ckpt'
+    monkeypatch.delenv(dm.LAMA_URL_ENV)
+    assert dm.lama_url().endswith('lama_large_512px.ckpt')
+    assert 'hf-mirror' in dm.lama_url()
+
+
+def test_lama_target_is_torch_hub_cache():
+    from tools.download_models import lama_target
+    t = lama_target()
+    assert t.name == 'lama_large_512px.ckpt'
+    assert t.parent.name == 'checkpoints'
+    assert t.parent.parent.name == 'hub'
+
+
+def test_plan_skips_existing_repos_and_lama(tmp_path, monkeypatch):
+    from tools import download_models as dm
+    monkeypatch.setattr(dm, 'lama_target', lambda: tmp_path / 'lama.ckpt')
+    (tmp_path / 'lama.ckpt').write_bytes(b'x')
+    model_dir = tmp_path / 'models'
+    (model_dir / 'seethroughv0.0.2_layerdiff3d_nf4').mkdir(parents=True)
+    (model_dir / 'seethroughv0.0.2_layerdiff3d_nf4' / 'unet.safetensors').write_bytes(b'w')
+
+    actions = dm.plan(str(model_dir), dm.REPO_SETS['nf4'], with_lama=True)
+    kinds = {a[0] for a in actions}
+    assert ('skip', model_dir / 'seethroughv0.0.2_layerdiff3d_nf4') in [(a[0], a[1]) for a in actions]
+    # 缺失的 marigold nf4 仓库需要下载
+    assert any(a[0] == 'repo' and a[1].name == 'seethroughv0.0.1_marigold_nf4' for a in actions)
+    # LaMa 已存在 -> skip
+    assert all(a[0] != 'lama' for a in actions)
+    assert 'skip' in kinds
+
+
+def test_plan_downloads_missing_and_lama(tmp_path, monkeypatch):
+    from tools import download_models as dm
+    lama_t = tmp_path / 'cache' / 'lama.ckpt'
+    monkeypatch.setattr(dm, 'lama_target', lambda: lama_t)
+    actions = dm.plan(str(tmp_path / 'none'), ('seethroughv0.0.1_marigold',), with_lama=True)
+    assert [a[0] for a in actions] == ['repo', 'lama']
+
+
+def test_main_dry_run_nf4(tmp_path, monkeypatch, capsys):
+    from tools import download_models as dm
+    monkeypatch.setattr(dm, 'lama_target', lambda: tmp_path / 'lama.ckpt')
+    code = dm.main(['--set', 'nf4', '--dry-run', '--model-dir', str(tmp_path / 'm')])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert 'dry-run' in out
+    assert 'seethroughv0.0.2_layerdiff3d_nf4' in out
+
+
+def test_main_executes_repo_and_lama_with_mocks(tmp_path, monkeypatch, capsys):
+    from tools import download_models as dm
+    calls = []
+    monkeypatch.setattr(dm, 'download_repo', lambda name, local, source: calls.append(('repo', name, source)))
+    monkeypatch.setattr(dm, 'download_lama', lambda t, url: calls.append(('lama', t.name, url)))
+    lama_t = tmp_path / 'lama.ckpt'
+    monkeypatch.setattr(dm, 'lama_target', lambda: lama_t)
+    code = dm.main(['--set', 'nf4', '--model-dir', str(tmp_path / 'm')])
+    assert code == 0
+    assert calls == [
+        ('repo', 'seethroughv0.0.2_layerdiff3d_nf4', 'modelscope'),
+        ('repo', 'seethroughv0.0.1_marigold_nf4', 'modelscope'),
+        ('lama', 'lama.ckpt', dm.lama_url()),
+    ]
+    assert '完成' in capsys.readouterr().out
+
+
+def test_main_lama_set_only_lama(tmp_path, monkeypatch, capsys):
+    from tools import download_models as dm
+    calls = []
+    monkeypatch.setattr(dm, 'download_repo', lambda *a: calls.append(a))
+    monkeypatch.setattr(dm, 'download_lama', lambda t, url: calls.append(('lama',)))
+    lama_t = tmp_path / 'lama.ckpt'
+    monkeypatch.setattr(dm, 'lama_target', lambda: lama_t)
+    assert dm.main(['--set', 'lama', '--model-dir', str(tmp_path / 'm')]) == 0
+    assert len(calls) == 1 and calls[0] == ('lama',)
+
+
+def test_main_failure_returns_1(tmp_path, monkeypatch, capsys):
+    from tools import download_models as dm
+
+    def boom(*a):
+        raise RuntimeError('network down')
+    monkeypatch.setattr(dm, 'download_repo', boom)
+    monkeypatch.setattr(dm, 'download_lama', lambda *a: None)
+    monkeypatch.setattr(dm, 'lama_target', lambda: tmp_path / 'lama.ckpt')
+    assert dm.main(['--set', 'nf4', '--no-lama', '--model-dir', str(tmp_path / 'm')]) == 1
+    assert '失败' in capsys.readouterr().err

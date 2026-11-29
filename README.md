@@ -18,6 +18,26 @@
 - NVIDIA CUDA 显卡、兼容的驱动与 CUDA 版 PyTorch。当前完整推理流程没有 CPU-only 或 MPS 后端。
 - 使用 NF4 时需要可用的 bitsandbytes 内核。所需显存取决于模型精度、分辨率和内存策略，见 [低显存部署](docs/low_vram.md)。
 
+### 一键部署（Windows，推荐）
+
+仓库提供自包含的一键分发包，无需预装 Python：
+
+```sh
+python tools/build_bundle.py     # 生成 dist/see-through-fast-bundle-<日期>.zip（约 20 MB，含 uv 与源码）
+```
+
+把 zip 发给目标机器，解压后三步双击：
+
+| 步骤 | 脚本 | 作用 |
+|---|---|---|
+| 1 | [install_env.bat](install_env.bat) | 用内置 uv 创建 `.venv`，按显卡/驱动自动选择 CUDA 轮子（40 系 cu126/128、50 系 cu128/130），装 torch + 全部依赖并自检 |
+| 2 | [download_models.bat](download_models.bat) | 交互式选择模型精度（NF4 5.4 GB / bf16 12.8 GB / 都下 17.8 GB），ModelScope 下载，默认附带 LaMa 权重 |
+| 3 | [start.bat](start.bat) | 启动 WebUI（自动打开浏览器） |
+
+两个脚本都支持 `--dry-run` 只打印计划；`install_env.bat --cuda 126|128|130` 可手动指定 CUDA 版本。完整指引见包内 [快速开始.md](快速开始.md)。
+
+### 手动安装
+
 建议使用独立虚拟环境：
 
 ```sh

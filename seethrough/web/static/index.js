@@ -163,6 +163,43 @@ imageInput.addEventListener('drop',e=>{
   e.preventDefault();imageInput.classList.remove('dragging');
   chooseFiles(e.dataTransfer.files);
 });
+// 环境自检条: Python 解释器 + CUDA + 模型仓库就绪情况(页面加载取一次,不轮询)
+const envPill=document.getElementById('env');
+(async function renderEnv(){
+  let env;
+  try{
+    const r=await fetch('/api/env');
+    if(!r.ok)throw new Error('env unavailable');
+    env=await r.json();
+  }catch(_){
+    envPill.textContent='⚙ 环境检测失败';
+    envPill.classList.add('warn');
+    envPill.title='无法获取环境信息(/api/env),请刷新或检查服务日志';
+    return;
+  }
+  const py=env.python||{},cu=env.cuda||{},m=env.model||{};
+  const wantNf4=!!m.recommended_nf4,tag=wantNf4?'NF4':'bf16';
+  const ready=wantNf4?!!m.nf4_ready:!!m.bf16_ready;
+  const missingNames=(wantNf4
+    ?['seethroughv0.0.2_layerdiff3d_nf4','seethroughv0.0.1_marigold_nf4']
+    :['seethroughv0.0.2_layerdiff3d','seethroughv0.0.1_marigold']
+  ).filter(n=>m.repos&&m.repos[n]===false);
+  const parts=[`Python ${py.version||'?'}${py.venv?' (.venv)':''}`];
+  parts.push(cu.available?`CUDA ✓ ${cu.gpu||''}`:'CUDA ✗ 不可用');
+  parts.push(ready?`模型 ${tag} 就绪`:`模型 ${tag} 缺 ${missingNames.length||'仓库'}`);
+  envPill.textContent='⚙ '+parts.join(' · ');
+  if(ready&&cu.available)envPill.classList.add('ok');else envPill.classList.add('warn');
+  const tip=[
+    `Python ${py.version||'?'} @ ${py.executable||'?'}`,
+    cu.available
+      ?`CUDA: ${cu.gpu||''} · torch ${cu.torch||''}`
+      :`CUDA: 不可用${cu.error?' ('+cu.error+')':''}`,
+    `模型目录: ${m.dir||'?'}  (${m.origin||'?'}, 来源 ${m.source||'auto'})`,
+  ];
+  if(m.repos)for(const[n,ok]of Object.entries(m.repos))tip.push(`  ${n}: ${ok?'✓ 已就位':'✗ 缺失'}`);
+  if(!ready)tip.push('首次任务将自动下载缺失仓库;或先运行 download_models.bat,或用 SEETHROUGH_MODEL_DIR 指向已有模型');
+  envPill.title=tip.join('\n');
+})();
 // 官方示例图(仓库 examples/): 点击即选为输入图;浏览器无法指定文件选择器默认目录,
 // 故以页内缩略图条代替,“选择图片”按钮仍会由浏览器自身记住上次目录
 const EXAMPLES=[

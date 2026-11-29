@@ -109,13 +109,33 @@ models/SeeThrough/
 | BF16 | [LayerDiff](https://huggingface.co/layerdifforg/seethroughv0.0.2_layerdiff3d) | [Marigold](https://huggingface.co/24yearsold/seethroughv0.0.1_marigold) |
 | NF4 | [LayerDiff NF4](https://huggingface.co/24yearsold/seethroughv0.0.2_layerdiff3d_nf4) | [Marigold NF4](https://huggingface.co/24yearsold/seethroughv0.0.1_marigold_nf4) |
 
-每个目录应保留完整 Diffusers 仓库布局，不能只放一个权重文件。已有模型可通过 `SEETHROUGH_MODEL_DIR` 直接复用。LaMa 补全在首次实际调用时使用 torch hub 下载并缓存 [AnimeMangaInpainting 权重](https://huggingface.co/dreMaz/AnimeMangaInpainting)；它不存放在上述两个管线仓库中。
+每个目录应保留完整 Diffusers 仓库布局，不能只放一个权重文件。已有模型可通过 `SEETHROUGH_MODEL_DIR` 直接复用。LaMa 补全在首次实际调用时使用 torch hub 下载并缓存 [AnimeMangaInpainting 权重](https://huggingface.co/dreMaz/AnimeMangaInpainting)（约 195 MB）；它不存放在上述两个管线仓库中。懒下载与 [一键下载脚本](../tools/download_models.py) 都支持 `SEETHROUGH_LAMA_URL` 覆盖下载地址（脚本默认走 hf-mirror 镜像并预取到 torch hub 缓存，国内无需额外配置）。
+
+### 一键安装脚本
+
+[install_env.bat](../install_env.bat) 与 [download_models.bat](../download_models.bat) 配合 [build_bundle.py](../tools/build_bundle.py) 生成的一键包使用（README 有总览）。环境安装脚本按 `nvidia-smi` 的 GPU 型号与驱动版本选择 PyTorch wheel 索引：
+
+| GPU | 驱动 | 轮子索引 |
+|---|---|---|
+| RTX 50 系 | ≥ 581 | `cu130`（与 [windows-cu130 参考约束](../constraints/windows-cu130.txt) 同一组合） |
+| RTX 50 系 | 572 – 580 | `cu128` |
+| RTX 40 系 | ≥ 572 | `cu128` |
+| RTX 40 系 | 560 – 571 | `cu126` |
+| 其他 NVIDIA 卡 | 按驱动分档 | 警告"未验证"后按 ≥572 分 `cu128`/`cu126` |
+| 无 NVIDIA 卡 / 驱动 < 560 | — | 报错终止（无 CPU 推理路径） |
+
+决策逻辑在 [tools/cuda_detect.py](../tools/cuda_detect.py)（纯标准库，可单独运行查看结果）；`install_env.bat --cuda 126|128|130` 覆盖自动判断，两个脚本均支持 `--dry-run` 只打印计划。模型下载脚本复用本节的仓库 ID 与目录规则，默认 `modelscope` 源，交互式选择精度（NF4 对 / bf16 对 / 两套 / 仅 LaMa），已存在的仓库自动跳过，可重跑续下。
+
+### WebUI 环境自检
+
+WebUI 头部自检条展示 Python 解释器（版本/是否 venv）、CUDA（可用性/显卡/版本）与模型仓库就绪状态（按推荐精度判定 NF4 或 bf16 对是否齐全），数据来自 `GET /api/env`（只检查，不触发下载）。缺失仓库时显示琥珀色告警，悬停可见详情与补救方式（首任务自动下载 / `download_models.bat` 预下 / `SEETHROUGH_MODEL_DIR` 指向已有模型）。
 
 | 环境变量 | 使用位置与默认行为 |
 |---|---|
 | `SEETHROUGH_MODEL_DIR` | 模型根目录；HTTP / MCP 任务使用 Web 服务进程的环境 |
 | `SEETHROUGH_MODEL_SOURCE` | 下载源；默认 `auto` |
 | `HF_ENDPOINT` | Hugging Face 下载客户端端点，可指定镜像 |
+| `SEETHROUGH_LAMA_URL` | LaMa 权重下载地址覆盖；懒下载与 `tools/download_models.py` 生效（脚本默认 hf-mirror 镜像） |
 | `SEETHROUGH_WEBUI` | MCP 目标地址；默认 `http://127.0.0.1:8765` |
 | `SEETHROUGH_MCP_AUTOSTART` | MCP 自动启动；默认开启，仅 `0`、`false`、`False` 关闭 |
 | `SEETHROUGH_PYTHON` | 仅 Windows 启动脚本选择 Python 使用，见下文 |
