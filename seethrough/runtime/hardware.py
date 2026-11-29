@@ -34,6 +34,8 @@ def recommend_config():
     激活分块、组件卸载和分配器预算已降低高分辨率峰值；
     RTX 5080 16GB 已通过 1792/2048 的完整测试，具体配置见显存报告。
     其他容量档位的分配器限额测试不能代替对应显卡的实机测试。'''
+    # 默认推理分辨率对齐 See-through 上游默认值 1280;更高分辨率可手动上调,
+    # 小显存档在 1280 之前按容量降档。
     if not torch.cuda.is_available():
         return {'vram_gb': 0, 'nf4': True, 'resolution': 768, 'export_size': 1024}
     vram = torch.cuda.get_device_properties(0).total_memory / 2**30
@@ -44,9 +46,9 @@ def recommend_config():
     elif vram < 14:
         rec = {'nf4': True, 'resolution': 1280, 'export_size': 2048}
     elif vram < 18:
-        rec = {'nf4': True, 'resolution': 1536, 'export_size': 2048}
+        rec = {'nf4': True, 'resolution': 1280, 'export_size': 2048}
     else:
-        rec = {'nf4': False, 'resolution': 2048, 'export_size': 2048}
+        rec = {'nf4': False, 'resolution': 1280, 'export_size': 2048}
     rec['vram_gb'] = round(vram)
     return rec
 

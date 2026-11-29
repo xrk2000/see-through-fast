@@ -84,13 +84,16 @@ Web 使用一个队列和工作线程串行执行任务，模型在任务运行�
 |---|---|---|
 | GET | `/` | Web 页面 |
 | GET | `/api/default-image` | 运营者配置的图片；未配置或文件无效为 404 |
+| GET | `/examples/<name>` | 仓库 `examples/` 官方示例图；不存在或越界为 404 |
 | GET | `/api/recommend` | `{vram_gb, nf4, resolution, export_size}` |
 | POST | `/api/submit` | multipart 上传，成功为 `{"id":"任务ID"}`，状态码 200 |
 | GET | `/api/state` | `{"jobs":[],"worker_broken":false,"worker_error":""}` |
 | GET | `/api/job/<jid>` | 单个任务对象；不存在为 404 JSON 错误 |
 | GET | `/runs/<jid>/<path:rel>` | 任务目录中的既有文件，通常使用 `out/...`；不存在为 404 |
 | GET | `/viewer/<jid>/<srcname>` | 图层查看器；`srcname` 为不含扩展名的图片名 |
-| POST | `/viewer/<jid>/<srcname>/reorder` | 用已导出部件重排生成 PSD 与预览，不运行推理 |
+| POST | `/viewer/<jid>/<srcname>/reorder` | 用已导出部件重排生成 PSD 与预览，不运行推理；`save` 为真时写回原项目 |
+| GET | `/api/project/<jid>` | 下载任务项目文件 `.stpx`（zip 容器）；任务目录不存在为 404 |
+| POST | `/api/import` | multipart 字段 `project` 上传 `.stpx` / `.zip`，恢复为已完成任务 |
 
 `/api/state` 返回对象而非数组，`jobs` 按提交顺序排列，最新在末尾。任务状态只保存在当前服务进程内，重启后不会从产物目录恢复任务列表。
 
@@ -148,6 +151,22 @@ curl -F "files=@input.png" -F "nf4=1" -F "resolution=1280" -F "export_size=2048"
 ```
 
 返回 `order` 是 tag 数组。重排需要现有部件清单和主 PSD，缺失为 404，排列无效为 400；重复操作覆盖同名 adjusted 文件，不替换原主 PSD。
+
+请求体可加 `"save": true` 把当前 z 序**保存回原项目**（不生成 adjusted 文件）：按远到近顺序重写主 PSD `<src>.psd`（保持裁剪层 + xyxy 偏移的原表示）、深度 PSD `<src>_depth.psd`（仅当全部部件都有深度文件，否则保留原文件）、`<src>.psd.json` 的 `parts` 键序、`stage3_parts/<srcname>/manifest.json`（条目按新顺序重排并把 `i` 重新编号为 0..n-1，文件名不变）以及 `stage3_<srcname>_zorder.txt`。保存后再次打开查看器默认即为新 z 序。成功返回：
+
+```json
+{"saved": true, "depth_psd": true, "order": ["part_b", "part_a"], "psd": "/runs/JOB_ID/out/sample.psd"}
+```
+
+`depth_psd` 表示深度 PSD 是否已同步重写。
+
+查看器页面与接口的对应关系：部件模式（`#parts`）左栏自上而下按图层由近到远排列（顶行 = 最近），全显/全隐位于左栏顶部；点击画布会选中最上层命中的部件并高亮对应行；行支持拖拽或 ↑↓ 调整 z 序，“导出调整后 PSD”按钮把当前左栏顺序转换为上文的远到近 `order` 提交，“保存”按钮以 `save: true` 提交同一顺序写回原项目，接口契约不变。任意模式下选中部件（点击画布、左栏行名或“单独看”，效果相同）时，主画布在合成图上叠加该部件的 xyxy 位置框与 mask 剪影（取自拆分图 alpha 通道）；再次点击同一部件（画布或行名）取消选中，点空白同样取消。对照模式下右侧深度画布同时描出该位置框。阶段1 图层模式（默认）保持插入序，行不可拖拽。主界面任务卡右上角的折叠按钮只隐藏该卡进度与日志，状态保存在浏览器 localStorage。
+
+### 项目文件（.stpx）
+
+任务完成时在任务目录写出 `project.json`：`{"format":"see-through-project","version":1,"id":…,"created":…,"files":[…],"cfg":{…},"t0":…,"t1":…,"memory":…}`。`GET /api/project/<jid>` 把任务目录打包为 zip 容器（根 `project.json` + `in/` + `out/`）下载为 `see-through-<jid>.stpx`；PNG / PSD 成员不压缩，其余 deflate。缺失 `project.json` 的旧目录会按磁盘内容合成最小元数据。
+
+`POST /api/import` 接受 `.stpx` / `.zip`：校验 zip 合法性、根 `project.json` 的 `format` / `version` / `files` / `cfg` 字段，拒绝绝对路径与 `..` 成员（zip-slip）及超过 4 GiB 的包。通过后解压到**新任务 ID** 的目录（原 ID 记入 `project.json.original_id`），按产物重建 `results` 并注册为 `done` 任务（阶段文字“已导入”），不重新推理；成功返回 `{"id":"新任务ID","files":[…]}`，失败为 400 中文说明。导入任务同样可再次导出、打开查看器、保存 z 序。
 
 ## MCP stdio
 

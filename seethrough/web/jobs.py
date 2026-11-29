@@ -15,10 +15,11 @@ from seethrough.events import ProgressEvent
 from seethrough.errors import is_fatal_cuda_error as fatal_cuda_error
 
 RESTART_HINT = 'GPU 状态异常，请重启 WebUI 后再提交任务。'
+# 进度占比按实际耗时分配:阶段 1(图层去噪,含首次加载)最慢,阶段 2/3 较快
 STAGES = {
-    'layerdiff': ('阶段 1/3 · LayerDiff 图层(含首次加载)', 5, 45),
-    'depth': ('阶段 2/3 · Marigold 深度', 45, 70),
-    'extract': ('阶段 3/3 · 拆分 + 导出 PSD', 70, 92),
+    'layerdiff': ('阶段 1/3 · LayerDiff 图层(含首次加载)', 5, 80),
+    'depth': ('阶段 2/3 · Marigold 深度', 80, 88),
+    'extract': ('阶段 3/3 · 拆分 + 导出 PSD', 88, 92),
 }
 LOGGER = logging.getLogger('seethrough.web')
 
@@ -97,6 +98,28 @@ class JobManager:
             self.jobs[job['id']] = job
             self.queue.put(job['id'])
 
+    def add_job(self, job):
+        '''注册一个已存在的任务(如导入的项目),使其出现在任务列表;不入队执行。'''
+        with self.lock:
+            if self._closing:
+                raise RuntimeError('任务队列已关闭')
+            if job['id'] in self.jobs:
+                raise ValueError(f'任务 {job["id"]} 已存在')
+            self.jobs[job['id']] = job
+
+    def _write_project_file(self, job, folder, names, cfg):
+        '''任务完成时写出 project.json(项目文件元数据,导入端校验与恢复依赖它)。'''
+        from utils.io_utils import dict2json
+        payload = {
+            'format': 'see-through-project', 'version': 1, 'id': job['id'],
+            'created': time.time(), 'files': list(names), 'cfg': dict(cfg),
+            't0': job.get('t0'), 't1': time.time(), 'memory': job.get('memory'),
+        }
+        try:
+            dict2json(payload, str(folder / 'project.json'))
+        except (OSError, TypeError, ValueError) as error:
+            self.log(job, f'[webui] 项目文件写入失败: {error}')
+
     def log(self, job, message):
         with self.lock:
             for line in str(message).splitlines():
@@ -122,15 +145,15 @@ class JobManager:
         name, start, end = STAGES[event.stage]
         if event.stage == 'layerdiff':
             if event.substage == 'body':
-                end = 25
+                end = 50
             elif event.substage == 'head':
-                start = 25
+                start = 50
         fraction = min(1, max(0, event.current / event.total)) if event.total > 0 else 0
         suffix = f' · {event.substage} {event.current}/{event.total}' if event.total > 0 else ''
         self._progress(job, start + (end - start) * fraction, name + suffix)
 
     def _stage3_progress(self, job):
-        return lambda pct, note: self._progress(job, min(91, max(70, pct)), f'阶段 3/3 · 拆分导出 · {note}')
+        return lambda pct, note: self._progress(job, min(91, max(88, pct)), f'阶段 3/3 · 拆分导出 · {note}')
 
     def _error(self, job, error):
         with self.lock:
@@ -189,13 +212,13 @@ class JobManager:
                         elif key == 'stage1':
                             results_extra.append(self.artifacts.stage_preview_layers(job, payload['layers'], payload['fullpage'], srcname))
                             self._update(job, results=list(results_extra))
-                            self._progress(job, 45)
+                            self._progress(job, 80)
                         elif key == 'stage2':
                             entry = self.artifacts.stage_preview_depth(job, payload['depths'], srcname)
                             if entry:
                                 results_extra.append(entry)
                             self._update(job, results=list(results_extra))
-                            self._progress(job, 70, '阶段 3/3 · 拆分 + 导出 PSD')
+                            self._progress(job, 88, '阶段 3/3 · 拆分 + 导出 PSD')
                         elif key == 'stage3':
                             self._update(job, memory=payload.get('memory'))
                             entry = self.artifacts.stage_preview_hair(job, payload.get('hair'), srcname)
@@ -214,6 +237,7 @@ class JobManager:
             # Keep intermediate previews while replacing completion placeholders.
             previews = [item for item in results_extra if 'preview' in item or 'viewer' in item]
             self._update(job, results=previews + final, status='done', progress=100, stage='完成')
+            self._write_project_file(job, folder, names, cfg)
         except (Exception, SystemExit) as error:
             failed = True
             self._error(job, error)

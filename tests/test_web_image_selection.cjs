@@ -22,13 +22,15 @@ class Element{
 }
 function page(initial={name:'官方示例.png',url:'/api/default-image'}){
   const ids=['jobs','files','image-input','input-previews','fcount','go','default-image-data',
-    'resolution','export_size','resolution_depth','steps','seed','attention','activation_chunk_size','vram_limit_gb',
-    'nf4','low_vram','vae_on_cpu','frame_microbatch','tblr_split','no_stage_offload','vram_trace'];
+    'importbtn','import-input','examples-row','clear-sel',
+    'resolution','res_up','res_down','export_size','resolution_depth','steps','seed','attention',
+    'activation_chunk_size','vram_limit_gb',
+    'nf4','low_vram','vae_on_cpu','frame_microbatch','lr_split','hair_split','no_stage_offload','vram_trace'];
   const elements=Object.fromEntries(ids.map(id=>{const e=new Element();e.id=id;return [id,e]}));
   elements['default-image-data'].textContent=JSON.stringify(initial);
   for(const [id,value] of Object.entries({resolution:'1536',export_size:'2048',resolution_depth:'768',steps:'30',seed:'42',attention:'auto',activation_chunk_size:'1024'}))elements[id].value=value;
   const download=deferred(),body=deferred(),window=new Element();
-  const created=[],revoked=[],requests=[],alerts=[],submissions=[];
+  const created=[],revoked=[],requests=[],alerts=[],submissions=[],imports=[];
   const controls={submitOK:true,submitError:false,submitGate:null};
   const context={document:{getElementById:id=>elements[id],createElement:tag=>new Element(tag)},window,
     File,FormData,console,alert:message=>alerts.push(message),setInterval:()=>0,
@@ -46,10 +48,20 @@ function page(initial={name:'官方示例.png',url:'/api/default-image'}){
         if(controls.submitError)throw Error('offline');
         return {ok:controls.submitOK,json:async()=>({error:'rejected'})};
       }
+      if(url==='/api/import'){
+        assert.equal(options.method,'POST');
+        assert(options.body instanceof FormData);
+        imports.push({form:options.body});
+        return {ok:true,json:async()=>({id:'imp-1'})};
+      }
+      if(url.startsWith('/examples/')){
+        assert.equal(options,undefined);
+        return {ok:true,blob:async()=>new Blob(['example bytes'],{type:'image/png'})};
+      }
       throw Error('Unexpected request '+url);
     }};
   vm.runInNewContext(source,context,{filename:'index.js'});
-  return {elements,window,created,revoked,requests,alerts,submissions,controls,context,
+  return {elements,window,created,revoked,requests,alerts,submissions,imports,controls,context,
     headers:()=>download.resolve({ok:true,blob:()=>body.promise}),
     body:bytes=>body.resolve(new Blob([bytes],{type:'image/png'})),
     unavailable:()=>download.resolve({ok:false}),
@@ -90,6 +102,93 @@ for(const [low_vram,vae_on_cpu,frame_microbatch] of [[true,false,false],[false,t
     await capture(p,[{name:'memory.png',bytes:'memory mode'}],{low_vram,vae_on_cpu,frame_microbatch});
   });
 }
+
+for(const [lr_split,hair_split] of [[true,false],[false,true],[true,true]]){
+  test(`split flags lr_split=${lr_split} hair_split=${hair_split} reach multipart`,async()=>{
+    const p=page(null);await settle();p.pick([new File(['split'],'split.png')]);
+    p.elements.lr_split.checked=lr_split;
+    p.elements.hair_split.checked=hair_split;
+    await p.submit();
+    await capture(p,[{name:'split.png',bytes:'split'}],
+      {lr_split,hair_split,low_vram:false,vae_on_cpu:false,frame_microbatch:false});
+  });
+}
+
+test('resolution stepper moves in 128 steps within 768-2048 and submits the value',async()=>{
+  const p=page(null);await settle();
+  const sel=p.elements.resolution;
+  sel.value='1536';
+  sel.options=[{value:'768'},{value:'1024'},{value:'1280'},{value:'1536'},{value:'2048'}];
+  sel.add=o=>{sel.options.push(o)};
+  p.elements.res_down.onclick();
+  assert.equal(sel.value,'1408');
+  p.elements.res_down.onclick();
+  assert.equal(sel.value,'1280');
+  p.elements.res_up.onclick();
+  p.elements.res_up.onclick();
+  assert.equal(sel.value,'1536');
+  p.elements.res_up.onclick();
+  assert.equal(sel.value,'1664');
+  for(let i=0;i<8;i++)p.elements.res_up.onclick();
+  assert.equal(sel.value,'2048','上限钳制在 2048');
+  for(let i=0;i<10;i++)p.elements.res_down.onclick();
+  assert.equal(sel.value,'768','下限钳制在 768');
+  for(let i=0;i<10;i++)p.elements.res_down.onclick();
+  assert.equal(sel.value,'768');
+  for(let i=0;i<6;i++)p.elements.res_up.onclick();
+  assert.equal(sel.value,'1536');
+  p.pick([new File(['r'],'r.png')]);
+  await p.submit();
+  await capture(p,[{name:'r.png',bytes:'r'}]);
+});
+
+test('import button posts the .stpx project file and restores the button label',async()=>{
+  const p=page(null);await settle();
+  const file=new File(['zip-bytes'],'proj.stpx');
+  p.elements['import-input'].files=[file];
+  p.elements['import-input'].emit('change');
+  await settle();
+  assert.equal(p.imports.length,1);
+  const files=p.imports[0].form.getAll('project');
+  assert.equal(files.length,1);
+  assert.equal(files[0].name,'proj.stpx');
+  assert.equal(await files[0].text(),'zip-bytes');
+  assert.equal(p.elements.importbtn.textContent,'导入项目');
+  assert.equal(p.elements['import-input'].value,'','input cleared for next pick');
+});
+
+test('import rejects non-project files without sending a request',async()=>{
+  const p=page(null);await settle();
+  const file=new File(['nope'],'notes.txt');
+  p.elements['import-input'].files=[file];
+  p.elements['import-input'].emit('change');
+  await settle();
+  assert.equal(p.imports.length,0);
+  assert.deepEqual(p.alerts,['请选择项目文件(.stpx / .zip)']);
+});
+
+test('example thumbnail selects the official example as the input',async()=>{
+  const p=page(null);await settle();
+  assert.equal(p.elements['examples-row'].children.length,6,'examples/ 的六张示例图');
+  p.elements['examples-row'].children[5].onclick();   // 鲸鱼娘
+  await settle();
+  assert.equal(p.elements.fcount.textContent,'已选 1 张');
+  assert.deepEqual(names(p),['maid_whale_girl.png']);
+  assert.equal(p.elements['clear-sel'].hidden,false);
+  await p.submit();
+  await capture(p,[{name:'maid_whale_girl.png',bytes:'example bytes'}]);
+});
+
+test('clear button cancels the selection and hides itself',async()=>{
+  const p=page(null);await settle();
+  p.pick([new File(['x'],'a.png')]);
+  assert.equal(p.elements['clear-sel'].hidden,false);
+  p.elements['clear-sel'].onclick();
+  await settle();
+  assert.equal(p.elements.fcount.textContent,'支持 png / jpg / webp · 可多选');
+  assert.equal(p.elements['input-previews'].children.length,0);
+  assert.equal(p.elements['clear-sel'].hidden,true);
+});
 
 for(const method of ['pick','drop'])for(const duringBody of [false,true]){
   test(`${method} wins over default download during ${duringBody?'blob':'headers'} await`,async()=>{

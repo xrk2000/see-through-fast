@@ -11,6 +11,13 @@ header a{color:var(--acc);font-size:12.5px;text-decoration:none}
 .tools button:hover{border-color:var(--acc)}
 .vlayout{flex:1;display:grid;grid-template-columns:280px 1fr;min-height:0}
 aside{border-right:1px solid var(--line);overflow:auto;padding:10px}
+.list-tools{display:flex;gap:8px;position:sticky;top:-10px;z-index:2;background:var(--bg);padding:0 0 6px;margin:0 0 6px}
+.list-tools button{flex:1;background:var(--field);border:1px solid var(--line);color:var(--tx);border-radius:7px;padding:4px 10px;cursor:pointer;font-size:12.5px}
+.list-tools button:hover{border-color:var(--acc)}
+.lrow[draggable=true]{cursor:grab}
+.lrow.dragging{opacity:.35}
+.lrow.drop-above{box-shadow:0 -2px 0 0 var(--acc)}
+.lrow.drop-below{box-shadow:0 2px 0 0 var(--acc)}
 .lrow{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:8px;cursor:pointer;font-size:12.5px}
 .lrow:hover{background:#1b2233}
 .lrow.sel{background:#f59e0b1a;outline:1px solid #f59e0b55}

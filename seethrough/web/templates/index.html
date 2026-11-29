@@ -14,13 +14,15 @@
       <label class="drop" for="files"><b>拖入图片,或点击选择</b><small id="fcount" aria-live="polite">支持 png / jpg / webp · 可多选</small></label>
       <input type="file" id="files" multiple accept=".png,.jpg,.jpeg,.webp" hidden>
       <div id="input-previews" class="input-previews" aria-label="已选图片预览"></div>
+      <button type="button" id="clear-sel" hidden title="取消当前图片选择">✕ 取消选择</button>
+      <div id="examples-row" class="examples-row" title="官方示例图(仓库 examples/ 目录),点击即选为输入图"></div>
     </section>
     <section class="card">
       <h2>参数</h2>
       <div class="grid">
-<label class="f">推理分辨率(质量)<select id="resolution">
+<label class="f">推理分辨率(质量)<span class="res-row"><select id="resolution">
 {% for value, text in resolutions %}<option value="{{ value }}"{% if value == rec.resolution %} selected{% endif %}>{{ text }}</option>{% endfor %}
-</select></label>
+</select><span class="res-step"><button type="button" id="res_up" title="上调一档(128,768-2048)">▲</button><button type="button" id="res_down" title="下调一档(128,768-2048)">▼</button></span></span></label>
 <label class="f">导出画布(Live2D)<select id="export_size">
 {% for value, text in exports %}<option value="{{ value }}"{% if value == rec.export_size %} selected{% endif %}>{{ text }}</option>{% endfor %}
 </select></label>
@@ -36,6 +38,8 @@
         </select></label>
         <label class="f">去噪步数<input type="number" id="steps" value="30" min="1" max="100"></label>
         <label class="f">种子<input type="number" id="seed" value="42"></label>
+        <label class="chk"><input type="checkbox" id="lr_split"> 左/右拆分（手臂/眼/眉/耳）</label>
+        <label class="chk"><input type="checkbox" id="hair_split"> 头发前后拆分（LaMa 补全）</label>
       </div>
       <details>
         <summary>高级选项</summary>
@@ -47,7 +51,6 @@
         <label class="chk"><input type="checkbox" id="frame_microbatch"> 逐帧运算（配合低显存模式，输出可能有细微变化）</label>
         <label class="chk"><input type="checkbox" id="vae_on_cpu"> 图层图像编解码改用 CPU（更省显存，较慢；注意力需 auto）</label>
         <small>以上省显存选项需关闭“模型权重常驻显存”；不改变分辨率、步数或深度模型。CPU 编解码会额外占用较多系统内存。</small>
-        <label class="chk"><input type="checkbox" id="tblr_split"> 左右/头发拆分</label>
         <label class="chk"><input type="checkbox" id="no_stage_offload"> 模型权重常驻显存</label>
       </details>
     </section>
@@ -55,7 +58,7 @@
     <div class="foot-hint">同配置任务复用已加载模型 · 切换 NF4 / bf16 自动重建管线</div>
   </aside>
   <main>
-    <div class="main-head">生成任务</div>
+    <div class="main-head">生成任务<button type="button" id="importbtn" title="导入项目文件(.stpx / .zip),恢复任务卡片与查看器">导入项目</button><input type="file" id="import-input" accept=".stpx,.zip" hidden></div>
     <div id="jobs"></div>
   </main>
 </div>

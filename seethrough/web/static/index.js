@@ -9,7 +9,29 @@ function metaText(j){
   if(j.error)t+=` · ${j.error}`;
   return t;
 }
+// 折叠状态按任务 id 存本机 localStorage;卡片重建/刷新后保持
+const FOLD_KEY='stf_folded_v1';
+let folded=new Set();
+try{folded=new Set(JSON.parse(localStorage.getItem(FOLD_KEY)||'[]'))}catch(_){}
+function persistFolded(){try{localStorage.setItem(FOLD_KEY,JSON.stringify([...folded]))}catch(_){}}
+jobsEl.addEventListener('click',e=>{
+  const btn=e.target.closest('button.fold');
+  if(!btn)return;
+  const card=btn.closest('.card');
+  if(!card||!card.dataset.jid)return;
+  card.classList.toggle('collapsed');
+  const id=card.dataset.jid;
+  if(card.classList.contains('collapsed'))folded.add(id);else folded.delete(id);
+  persistFolded();
+  btn.textContent=card.classList.contains('collapsed')?'▸':'▾';
+  btn.title=card.classList.contains('collapsed')?'展开':'折叠';
+});
 function renderCard(j){
+  const isFolded=folded.has(j.id);
+  const project=j.status==='done'?`<div class="res"><div class="r">
+      <div class="nm">项目文件 <span class="meta">· 输入图 + 全部产物 + 顺序,可导入其他机器</span></div>
+      <div><a class="dl" href="/api/project/${esc(j.id)}" download>下载项目 (.stpx)</a></div>
+    </div></div>`:'';
   const files=j.results&&j.results.length?`<div class="res">`+j.results.map(x=>`
     <div class="r">
       ${x.preview?`<img src="${esc(x.preview)}?t=${j.id}">`:''}
@@ -20,15 +42,17 @@ function renderCard(j){
       ${x.sheet?`<a class="dl" href="${esc(x.sheet)}" target="_blank">图层总览</a>`:''}
       ${x.json?`<a class="dl" href="${esc(x.json)}" download>JSON</a>`:''}</div>
     </div>`).join('')+`</div>`:'';
-  return `<div class="card" data-jid="${esc(j.id)}" style="margin-bottom:12px">
+  return `<div class="card${isFolded?' collapsed':''}" data-jid="${esc(j.id)}" style="margin-bottom:12px">
     <div class="row" style="margin-top:0;justify-content:space-between">
       <b>${j.id}</b>
       <span>${esc((j.files||[]).join(', '))}</span>
       <span class="badge ${j.status}"></span>
+      <button class="fold" title="${isFolded?'展开':'折叠'}">${isFolded?'▸':'▾'}</button>
     </div>
     <div class="bar"><i style="width:${j.progress||0}%"></i></div>
     <div class="meta">${esc(metaText(j))}</div>
     <pre></pre>
+    ${project}
     ${files}
   </div>`;
 }
@@ -74,7 +98,10 @@ async function refresh(){
   const hint=jobsEl.querySelector(':scope > .hint');
   if(hint)hint.remove();
   jobsEl.querySelectorAll('.card[data-jid]').forEach(c=>{
-    if(!jobs.find(j=>j.id===c.dataset.jid)){c.remove();delete cardSigs[c.dataset.jid]}
+    if(!jobs.find(j=>j.id===c.dataset.jid)){
+      c.remove();delete cardSigs[c.dataset.jid];
+      if(folded.delete(c.dataset.jid))persistFolded();
+    }
   });
   jobs.forEach(syncCard);
 }
@@ -84,6 +111,7 @@ const previewsEl=document.getElementById('input-previews');
 const fileCount=document.getElementById('fcount');
 const fileHint='支持 png / jpg / webp · 可多选';
 let selectedFiles=[],previewUrls=[],selectionVersion=0,submitting=false;
+const STARTUP_VERSION=selectionVersion;   // 页面加载时捕获: 之后任何选择都优先于默认图片
 function releasePreviewUrls(){
   previewUrls.forEach(url=>URL.revokeObjectURL(url));
   previewUrls=[];
@@ -92,6 +120,7 @@ function renderSelection(){
   previewsEl.replaceChildren();
   releasePreviewUrls();
   fileCount.textContent=selectedFiles.length?('已选 '+selectedFiles.length+' 张'):fileHint;
+  clearBtn.hidden=!selectedFiles.length;
   for(const file of selectedFiles){
     const item=document.createElement('figure');
     item.className='input-preview';
@@ -117,6 +146,7 @@ function chooseFiles(files){
   }
   selectedFiles=chosen;
   renderSelection();
+  persistSelection();
 }
 fileInput.addEventListener('change',e=>{
   chooseFiles(e.target.files);
@@ -133,28 +163,126 @@ imageInput.addEventListener('drop',e=>{
   e.preventDefault();imageInput.classList.remove('dragging');
   chooseFiles(e.dataTransfer.files);
 });
+// 官方示例图(仓库 examples/): 点击即选为输入图;浏览器无法指定文件选择器默认目录,
+// 故以页内缩略图条代替,“选择图片”按钮仍会由浏览器自身记住上次目录
+const EXAMPLES=[
+  {file:'test_image.png',label:'示例 1'},{file:'test_image1.png',label:'示例 2'},
+  {file:'test_image2.png',label:'示例 3'},{file:'test_image3.png',label:'示例 4'},
+  {file:'test_image4.png',label:'示例 5'},{file:'maid_whale_girl.png',label:'鲸鱼娘'}
+];
+const examplesRow=document.getElementById('examples-row');
+const clearBtn=document.getElementById('clear-sel');
+for(const ex of EXAMPLES){
+  const item=document.createElement('button');
+  item.type='button';item.className='example';item.title=ex.label;
+  const img=document.createElement('img');
+  img.src='/examples/'+ex.file;img.alt=ex.label;img.loading='lazy';
+  const caption=document.createElement('em');caption.textContent=ex.label;
+  item.append(img,caption);
+  item.onclick=()=>loadExample(ex.file,ex.label);
+  examplesRow.append(item);
+}
+async function loadExample(name,label){
+  const version=selectionVersion;
+  try{
+    const r=await fetch('/examples/'+name);
+    if(!r.ok)throw new Error('example unavailable');
+    const blob=await r.blob();
+    if(selectionVersion!==version)return;   // 期间用户已另选
+    const file=new File([blob],name,{type:blob.type});
+    selectedFiles=[file];
+    renderSelection();
+    persistSelection();
+  }catch(error){
+    alert('示例图加载失败: '+label);
+  }
+}
+// 取消选择: 清空输入(同时清掉本机缓存)
+clearBtn.onclick=()=>{
+  selectionVersion++;
+  selectedFiles=[];
+  renderSelection();
+  persistSelection();
+};
+// 已选图片缓存到 IndexedDB,下次打开页面默认恢复上次的选择
+const SEL_DB='stf_selection_v1',SEL_STORE='files';
+function selDb(){
+  return new Promise((resolve,reject)=>{
+    if(typeof indexedDB==='undefined')return reject(new Error('no indexedDB'));
+    const req=indexedDB.open(SEL_DB,1);
+    req.onupgradeneeded=()=>req.result.createObjectStore(SEL_STORE);
+    req.onsuccess=()=>resolve(req.result);
+    req.onerror=()=>reject(req.error);
+  });
+}
+async function persistSelection(){
+  try{
+    const db=await selDb();
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction(SEL_STORE,'readwrite');
+      const store=tx.objectStore(SEL_STORE);
+      store.clear();
+      selectedFiles.forEach((file,i)=>store.put(file,i));
+      tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+    });
+  }catch(_){/* 缓存失败不影响本次使用 */}
+}
+async function restoreSelection(){
+  let files=[];
+  try{
+    const db=await selDb();
+    files=await new Promise((resolve,reject)=>{
+      const req=db.transaction(SEL_STORE,'readonly').objectStore(SEL_STORE).getAll();
+      req.onsuccess=()=>resolve((req.result||[]).filter(f=>f&&supportedImage({name:f.name})));
+      req.onerror=()=>reject(req.error);
+    });
+  }catch(_){return false}
+  if(!files.length)return false;
+  selectedFiles=files;
+  renderSelection();
+  return true;
+}
 window.addEventListener('pagehide',releasePreviewUrls);
 window.addEventListener('pageshow',e=>{if(e.persisted)renderSelection()});
 async function loadDefaultImage(){
   const initial=JSON.parse(document.getElementById('default-image-data').textContent);
   if(!initial)return;
-  const version=selectionVersion;
   fileCount.textContent='正在加载默认图片…';
   try{
     const response=await fetch(initial.url);
     if(!response.ok)throw new Error('Default image unavailable');
     const blob=await response.blob();
-    // Check after both awaits: a user choice always wins over a late download.
-    if(selectionVersion!==version)return;
+    // Check after both awaits: any choice since page load wins over the late default.
+    if(selectionVersion!==STARTUP_VERSION)return;
     const file=new File([blob],initial.name,{type:blob.type});
     if(!supportedImage(file))throw new Error('Unsupported default image');
     selectedFiles=[file];
     renderSelection();
+    persistSelection();
   }catch(error){
-    if(selectionVersion===version)fileCount.textContent=fileHint;
+    if(selectionVersion===STARTUP_VERSION)fileCount.textContent=fileHint;
   }
 }
-loadDefaultImage();
+// 推理分辨率微调: 常用档位走下拉, ▲▼ 在 768-2048 之间按 128 步进
+const RES_MIN=768,RES_MAX=2048,RES_STEP=128;
+const RES_COMMON=[768,1024,1280,1536,2048];
+function setResolution(v){
+  v=Math.max(RES_MIN,Math.min(RES_MAX,Math.round(v/RES_STEP)*RES_STEP));
+  const sel=document.getElementById('resolution');
+  let opt=null;
+  for(const o of sel.options)if(+o.value===v){opt=o;break}
+  if(!opt){const o=document.createElement('option');
+    o.value=String(v);o.textContent=v+'(自定义)';sel.add(o);opt=o}
+  if(RES_COMMON.includes(v)&&/自定义/.test(opt.textContent))
+    opt.textContent=opt.textContent.replace(/\(自定义\)/,'');
+  sel.value=String(v);
+}
+document.getElementById('res_up').onclick=()=>setResolution(+document.getElementById('resolution').value+RES_STEP);
+document.getElementById('res_down').onclick=()=>setResolution(+document.getElementById('resolution').value-RES_STEP);
+// 启动: 优先恢复上次的选择(本机缓存),没有才加载默认图片
+(async()=>{
+  if(!(await restoreSelection()))loadDefaultImage();
+})();
 refresh();setInterval(refresh,1500);
 document.getElementById('go').onclick=async()=>{
   const btn=document.getElementById('go');
@@ -167,7 +295,7 @@ document.getElementById('go').onclick=async()=>{
   for(const f of fs)fd.append('files',f);
   for(const k of ['resolution','export_size','resolution_depth','steps','seed','attention','activation_chunk_size','vram_limit_gb'])
     fd.append(k,document.getElementById(k).value);
-  for(const k of ['nf4','low_vram','vae_on_cpu','frame_microbatch','tblr_split','no_stage_offload','vram_trace'])
+  for(const k of ['nf4','low_vram','vae_on_cpu','frame_microbatch','lr_split','hair_split','no_stage_offload','vram_trace'])
     fd.append(k,document.getElementById(k).checked?'1':'0');
   try{
     const r=await fetch('/api/submit',{method:'POST',body:fd});
@@ -179,3 +307,25 @@ document.getElementById('go').onclick=async()=>{
     try{await refresh()}catch(error){btn.disabled=false;btn.textContent='✦ 开始生成'}
   }
 };
+// 导入项目文件(.stpx/.zip): 恢复任务卡片与查看器, 不重新推理
+const importBtn=document.getElementById('importbtn');
+const importInput=document.getElementById('import-input');
+importBtn.onclick=()=>importInput.click();
+importInput.addEventListener('change',async()=>{
+  const f=importInput.files[0];
+  importInput.value='';
+  if(!f)return;
+  if(!/\.(stpx|zip)$/i.test(f.name)){alert('请选择项目文件(.stpx / .zip)');return}
+  const fd=new FormData();
+  fd.append('project',f);
+  importBtn.disabled=true;importBtn.textContent='导入中…';
+  try{
+    const r=await fetch('/api/import',{method:'POST',body:fd});
+    if(!r.ok){const e=await r.json();alert(e.error||'导入失败')}
+  }catch(error){
+    alert('导入失败，请重试');
+  }finally{
+    importBtn.disabled=false;importBtn.textContent='导入项目';
+    try{await refresh()}catch(error){}
+  }
+});

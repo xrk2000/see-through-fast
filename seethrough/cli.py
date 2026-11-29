@@ -33,7 +33,9 @@ def parse_args(argv=None):
     parser.add_argument('--steps', type=int, default=30, help='layerdiff denoising steps')
     parser.add_argument('--depth_steps', type=int, default=-1, help='depth denoising steps, -1 = model default (4)')
     parser.add_argument('--save_to_psd', action='store_true')
-    parser.add_argument('--tblr_split', action='store_true', help='left/right + front/back hair split (off by default, same as upstream)')
+    parser.add_argument('--tblr_split', action='store_true', help='兼容开关: 同时开启左/右拆分与头发前后拆分(等价 --lr_split --hair_split)')
+    parser.add_argument('--lr_split', action='store_true', help='左/右拆分(手臂/眼睛/眉毛/耳朵, 默认关闭)')
+    parser.add_argument('--hair_split', action='store_true', help='头发前后拆分(LaMa 补全, 默认关闭)')
     parser.add_argument('--save_intermediates', action='store_true', help='keep intermediate layer/depth PNGs')
     parser.add_argument('--nf4', action=argparse.BooleanOptionalAction, default=None,
                         help='use NF4 quantized model repos (--nf4 / --no-nf4);默认按显存自动')
@@ -79,7 +81,7 @@ def main(argv=None):
     from tqdm import tqdm
     images = find_all_imgs(args.srcp, abs_path=True) if osp.isdir(args.srcp) else [args.srcp]
     names = ('nf4', 'low_vram', 'vae_on_cpu', 'frame_microbatch', 'resolution', 'export_size', 'resolution_depth', 'steps', 'depth_steps',
-             'seed', 'tblr_split', 'decode_batch', 'attention', 'group_offload',
+             'seed', 'tblr_split', 'lr_split', 'hair_split', 'decode_batch', 'attention', 'group_offload',
              'group_offload_blocks', 'compile', 'no_stage_offload', 'model_dir',
              'model_source', 'layerdiff_dir', 'depth_dir', 'save_to_psd',
              'activation_chunk_size', 'vram_trace', 'vram_limit_gb', 'disable_progressbar')

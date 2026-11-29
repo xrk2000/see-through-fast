@@ -15,7 +15,9 @@ SUBMIT_PARAMETER_SCHEMA = {
     'low_vram': {'type': 'boolean', 'description': 'Reduce LayerDiff activation memory; requires stage offload'},
     'frame_microbatch': {'type': 'boolean', 'description': 'Process LayerDiff frames separately; requires low_vram=true and may slightly change output'},
     'vae_on_cpu': {'type': 'boolean', 'description': 'Run LayerDiff VAE encode/decode on CPU in float32 (slower); requires attention=auto'},
-    'tblr_split': {'type': 'boolean'},
+    'tblr_split': {'type': 'boolean', 'description': 'Legacy: enables both left/right and hair front/back splits'},
+    'lr_split': {'type': 'boolean', 'description': 'Split arms/eyes/ears into left/right parts'},
+    'hair_split': {'type': 'boolean', 'description': 'Split hair into front/back parts (LaMa inpainting)'},
     'no_stage_offload': {'type': 'boolean'},
     'group_offload': {'type': 'boolean'},
     'group_offload_blocks': {'type': 'integer', 'minimum': 1},
@@ -36,6 +38,8 @@ class InferenceConfig:
     depth_steps: int = -1
     seed: int = 42
     tblr_split: bool = False
+    lr_split: bool = False
+    hair_split: bool = False
     decode_batch: int = 1
     attention: str = 'auto'
     group_offload: bool = False
@@ -141,6 +145,17 @@ def validate_low_vram_options(low_vram=False, vae_on_cpu=False, *, frame_microba
         raise ValueError('low_vram / vae_on_cpu cannot be combined with ' + ', '.join(conflicts))
 
 
+def effective_split_flags(cfg):
+    '''拆分开关生效值:兼容旧 tblr_split(= 两者同开),返回 lr_split / hair_split。接受配置对象或 dict。'''
+    def _get(name):
+        if isinstance(cfg, dict):
+            return cfg.get(name, False)
+        return getattr(cfg, name, False)
+    tblr = bool(_get('tblr_split'))
+    return {'lr_split': bool(_get('lr_split')) or tblr,
+            'hair_split': bool(_get('hair_split')) or tblr}
+
+
 @dataclass(frozen=True)
 class ResolvedConfig:
     config: InferenceConfig
@@ -188,7 +203,8 @@ def normalize_web_config(form):
         'attention': form.get('attention', 'auto'),
         'activation_chunk_size': chunk, 'vram_limit_gb': budget,
     }
-    for name in ('nf4', 'low_vram', 'vae_on_cpu', 'frame_microbatch', 'tblr_split', 'no_stage_offload', 'group_offload', 'compile', 'vram_trace'):
+    for name in ('nf4', 'low_vram', 'vae_on_cpu', 'frame_microbatch', 'tblr_split', 'lr_split', 'hair_split',
+                 'no_stage_offload', 'group_offload', 'compile', 'vram_trace'):
         cfg[name] = form.get(name) == '1'
     if cfg['attention'] not in ATTENTION_BACKENDS:
         raise ValueError('未知的注意力后端')

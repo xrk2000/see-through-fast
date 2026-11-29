@@ -22,7 +22,8 @@ from utils.torch_utils import seed_everything
 logger = logging.getLogger('seethrough.engine')
 
 def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_depth, steps,
-                      depth_steps, seed, tblr_split=False, decode_batch=1, attention='auto',
+                      depth_steps, seed, tblr_split=False, lr_split=False, hair_split=False,
+                       decode_batch=1, attention='auto',
                       group_offload=False, group_offload_blocks=1, compile=False,
                       no_stage_offload=False, low_vram=False, vae_on_cpu=False, frame_microbatch=False, model_dir=None,
                       layerdiff_dir=None, depth_dir=None, save_to_psd=True, progress_cb=None,
@@ -37,7 +38,7 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
       ('stage2', {'depths', 'depth_meta'})          深度已生成
       ('stage3-start', None)                        进入阶段 3(拆分 + PSD 导出)
       ('stage3', {'psd', 'parts', 'total', 'hair', 'zparts'})   全部完成
-        hair: tblr_split 开启时为 [{'tag':'hairb'|'hairf', 'img', 'xyxy'}],否则 None
+        hair: hair_split 或 tblr_split 开启时为 [{'tag':'hairb'|'hairf', 'img', 'xyxy'}],否则 None
         zparts: 按最终 z 序(远→近)排列的部件列表 [{'tag','img','dimg','median','xyxy'}]
     progress_cb(pct, note): 阶段 3 子步骤进度回调(pct 为整体百分比 72-91),可选。
     生成器帧持有中间数组,迭代结束后自动释放;CLI 和 WebUI 共用本执行路径。
@@ -121,8 +122,11 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
     if save_intermediate_images:
         save_intermediates(osp.join(out_dir, srcname), layers, depths, depth_meta, fullpage, blended)
     t0 = time.time()
+    # tblr_split 为兼容开关,等价同时开启左右拆分与头发前后拆分
     tag2pinfo = further_extract(layers, depths, depth_meta, fullpage,
-                                tblr_split=tblr_split, progress_cb=progress_cb)
+                                lr_split=lr_split or tblr_split,
+                                hair_split=hair_split or tblr_split,
+                                progress_cb=progress_cb)
     logger.info(f'[extract] {len(tag2pinfo)} parts, {time.time() - t0:.1f}s')
 
     # 头发前后拆分件(dump 会剥离 img,先持有引用)

@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -73,7 +74,7 @@ def test_index_uses_templates_and_static_resources(app):
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     assert '<option value="1536" selected>' in html
-    assert '<option value="1792"' in html
+    assert '<option value="1280"' in html and '<option value="2048"' in html
     assert 'id="nf4" checked' in html
     assert '/static/index.css' in html and '/static/index.js' in html
     assert '<style>' not in html
@@ -137,6 +138,49 @@ def test_old_task_viewer_uses_escaped_json_and_works_without_job_state(app):
     assert client.get('/runs/old-job/out/readme.txt').data == b'old output'
 
 
+def test_viewer_page_moves_visibility_toolbar_into_left_column(app):
+    legacy_artifacts(app)
+    html = app.test_client().get('/viewer/old-job/sample').get_data(as_text=True)
+    header = html.split('</header>')[0]
+    assert 'id="showall"' not in header and 'id="hideall"' not in header
+    aside = html.split('<aside>', 1)[1].split('</aside>')[0]
+    assert 'class="list-tools"' in aside
+    assert aside.index('list-tools') < aside.index('id="list"')
+    assert 'id="showall"' in aside and 'id="hideall"' in aside
+    assert '拖拽' in html and '导出调整后 PSD' in header
+
+
+def test_index_page_offers_task_card_fold_button(app):
+    js = app.test_client().get('/static/index.js').get_data(as_text=True)
+    assert 'class="fold"' in js and 'stf_folded_v1' in js
+    css = app.test_client().get('/static/index.css').get_data(as_text=True)
+    assert '.card.collapsed' in css
+
+
+def test_index_page_split_flags_in_main_panel_and_resolution_options(app):
+    html = app.test_client().get('/').get_data(as_text=True)
+    main, details = html.split('<details>', 1)
+    assert 'id="lr_split"' in main and 'id="hair_split"' in main
+    assert 'tblr_split' not in details
+    for value in ('768', '1024', '1280', '1536', '2048'):
+        assert f'<option value="{value}"' in html
+    assert '<option value="1536" selected>' in html
+    assert 'value="896"' not in html and 'value="2560"' not in html
+    assert 'id="res_up"' in html and 'id="res_down"' in html
+    js = app.test_client().get('/static/index.js').get_data(as_text=True)
+    assert 'RES_STEP=128' in js and 'res_up' in js
+
+
+def test_viewer_frontend_contract_passes_in_node():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required to exercise the viewer frontend contract')
+    script = Path(__file__).with_name('test_viewer_frontend.cjs')
+    completed = subprocess.run([node, '--test', str(script)], capture_output=True,
+                               text=True, encoding='utf-8', timeout=60)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
 def test_artifact_download_rejects_parent_traversal(app, tmp_path):
     folder = legacy_artifacts(app)
     secret = app.extensions['seethrough_jobs'].runs_dir/'secret.txt'
@@ -176,6 +220,213 @@ def test_reorder_preserves_psd_preview_and_order_contract(app, canvas):
     with Image.open(io.BytesIO(client.get(result['preview']).data)) as preview:
         assert preview.size == canvas
         assert preview.getpixel((0, 0)) == (255, 0, 0, 255)
+
+
+def _part_fixtures(app, with_depths=True):
+    from PIL import Image
+    from psd_tools import PSDImage
+    folder = legacy_artifacts(app)
+    part_dir = folder/'stage3_parts'/'sample'
+    Image.new('RGBA',(2,2),(255,0,0,255)).save(part_dir/'00_back.png')
+    Image.new('RGBA',(2,2),(0,255,0,255)).save(part_dir/'01_front.png')
+    if with_depths:
+        Image.new('L',(2,2),60).save(part_dir/'00_depth.png')
+        Image.new('L',(2,2),120).save(part_dir/'01_depth.png')
+    PSDImage.new('RGBA',(6,4)).save(folder/'sample.psd')
+    PSDImage.new('L',(6,4)).save(folder/'sample_depth.psd')
+    (folder/'sample.psd.json').write_text(json.dumps({
+        'parts':{'back':{'xyxy':[0,0,2,2],'depth_median':1.0},
+                 'front':{'xyxy':[0,0,2,2],'depth_median':0.0}},
+        'frame_size':[4,6]}), encoding='utf-8')
+    (folder/'stage3_sample_zorder.txt').write_text('# stale\n', encoding='utf-8')
+    return folder
+
+
+def test_reorder_save_writes_z_order_back_into_original_project(app):
+    from psd_tools import PSDImage
+    folder = _part_fixtures(app)
+    response = app.test_client().post('/viewer/old-job/sample/reorder',
+                                      json={'order':[1,0], 'save':True})
+    assert response.status_code == 200, response.get_data(as_text=True)
+    result = response.get_json()
+    assert set(result) == {'saved','depth_psd','order','psd'}
+    assert result['saved'] is True and result['depth_psd'] is True
+    assert result['order'] == ['front','back']
+    assert result['psd'] == '/runs/old-job/out/sample.psd'
+    # 主 PSD 与深度 PSD: 顺序翻转, 表示保持裁剪层原样
+    psd = PSDImage.open(folder/'sample.psd')
+    assert psd.size == (6,4) and [layer.name for layer in psd] == ['front','back']
+    assert [layer.name for layer in PSDImage.open(folder/'sample_depth.psd')] == ['front','back']
+    # manifest 重排并重新编号
+    manifest = json.loads((folder/'stage3_parts'/'sample'/'manifest.json').read_text(encoding='utf-8'))
+    assert [(m['i'],m['tag'],m['file']) for m in manifest] == \
+        [(0,'front','01_front.png'),(1,'back','00_back.png')]
+    # zorder 清单与 .psd.json 同步
+    zlines = (folder/'stage3_sample_zorder.txt').read_text(encoding='utf-8').splitlines()
+    assert '00  front' in zlines[2] and '01  back' in zlines[3]
+    meta = json.loads((folder/'sample.psd.json').read_text(encoding='utf-8'))
+    assert list(meta['parts']) == ['front','back'] and meta['frame_size'] == [4,6]
+    # 不触碰一次性 adjusted 导出
+    assert not (folder/'stage3_sample_adjusted.psd').exists()
+
+
+def test_reorder_save_skips_depth_psd_when_depths_are_missing(app):
+    from psd_tools import PSDImage
+    folder = _part_fixtures(app, with_depths=False)
+    response = app.test_client().post('/viewer/old-job/sample/reorder',
+                                      json={'order':[1,0], 'save':True})
+    assert response.status_code == 200, response.get_data(as_text=True)
+    result = response.get_json()
+    assert result['depth_psd'] is False
+    assert [layer.name for layer in PSDImage.open(folder/'sample.psd')] == ['front','back']
+    manifest = json.loads((folder/'stage3_parts'/'sample'/'manifest.json').read_text(encoding='utf-8'))
+    assert [(m['i'],m['tag']) for m in manifest] == [(0,'front'),(1,'back')]
+
+
+def make_job_folder(app, with_meta=True):
+    from psd_tools import PSDImage
+    root = app.extensions['seethrough_jobs'].runs_dir/'old-job'
+    (root/'in').mkdir(parents=True)
+    (root/'out').mkdir(parents=True)
+    (root/'in'/'sample.png').write_bytes(b'input-bytes')
+    PSDImage.new('RGBA',(6,4)).save(root/'out'/'sample.psd')
+    if with_meta:
+        (root/'project.json').write_text(json.dumps({
+            'format':'see-through-project','version':1,'id':'old-job','created':100.0,
+            'files':['sample.png'],'cfg':{'resolution':1536}}), encoding='utf-8')
+    return root
+
+
+def test_project_export_returns_zip_with_metadata_and_artifacts(app):
+    import zipfile
+    make_job_folder(app)
+    response = app.test_client().get('/api/project/old-job')
+    assert response.status_code == 200
+    assert 'see-through-old-job.stpx' in response.headers.get('Content-Disposition','')
+    with zipfile.ZipFile(io.BytesIO(response.data)) as zf:
+        names = set(zf.namelist())
+        assert {'project.json','in/sample.png','out/sample.psd'} <= names
+        assert zf.read('in/sample.png') == b'input-bytes'
+        assert json.loads(zf.read('project.json'))['version'] == 1
+
+
+def test_project_export_synthesizes_metadata_for_legacy_folder(app):
+    import zipfile
+    make_job_folder(app, with_meta=False)
+    response = app.test_client().get('/api/project/old-job')
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.data)) as zf:
+        meta = json.loads(zf.read('project.json'))
+        assert meta['format'] == 'see-through-project'
+        assert meta['files'] == ['sample.png'] and meta['cfg'] == {}
+
+
+def test_project_export_unknown_job(app):
+    assert app.test_client().get('/api/project/missing').status_code == 404
+
+
+def build_project_zip(with_psd=False):
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf,'w') as zf:
+        zf.writestr('project.json', json.dumps({
+            'format':'see-through-project','version':1,'id':'orig-1','created':1.0,
+            'files':['a.png'],'cfg':{'resolution':1536},'t0':100.0,'t1':200.0}))
+        zf.writestr('in/a.png', b'pixels')
+        if with_psd:
+            from psd_tools import PSDImage
+            psd_buf = io.BytesIO()
+            PSDImage.new('RGBA',(8,8)).save(psd_buf)
+            zf.writestr('out/a.psd', psd_buf.getvalue())
+    return buf.getvalue()
+
+
+def test_project_import_registers_done_job_and_round_trips(app):
+    import zipfile
+    payload = build_project_zip(with_psd=True)
+    response = app.test_client().post('/api/import',
+                                      data={'project':(io.BytesIO(payload),'proj.stpx','application/zip')},
+                                      content_type='multipart/form-data')
+    assert response.status_code == 200, response.get_data(as_text=True)
+    jid = response.get_json()['id']
+    assert jid != 'orig-1'
+    state = app.test_client().get('/api/state').get_json()
+    job = [j for j in state['jobs'] if j['id'] == jid]
+    assert len(job) == 1
+    assert job[0]['status'] == 'done' and job[0]['files'] == ['a.png']
+    assert job[0]['cfg']['resolution'] == 1536 and job[0]['stage'] == '已导入'
+    assert job[0]['results'] and 'psd' in job[0]['results'][0]
+    target = app.extensions['seethrough_jobs'].runs_dir/jid
+    assert (target/'in'/'a.png').read_bytes() == b'pixels'
+    meta = json.loads((target/'project.json').read_text(encoding='utf-8'))
+    assert meta['id'] == jid and meta['original_id'] == 'orig-1'
+    repack = app.test_client().get(f'/api/project/{jid}')
+    assert repack.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(repack.data)) as zf:
+        assert 'in/a.png' in zf.namelist() and 'out/a.psd' in zf.namelist()
+
+
+def make_bad_zip(kind):
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf,'w') as zf:
+        if kind == 'no-meta':
+            zf.writestr('in/a.png', b'x')
+        elif kind == 'slip':
+            zf.writestr('project.json', '{}')
+            zf.writestr('../evil.txt', b'x')
+        elif kind == 'bad-meta':
+            zf.writestr('project.json',
+                        json.dumps({'format':'nope','version':1,'files':['a.png'],'cfg':{}}))
+        elif kind == 'bad-version':
+            zf.writestr('project.json',
+                        json.dumps({'format':'see-through-project','version':9,
+                                    'files':['a.png'],'cfg':{}}))
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize('kind', ['no-meta','slip','bad-meta','bad-version','corrupt'])
+def test_project_import_rejects_invalid_payloads(app, kind):
+    payload = b'not-a-zip' if kind == 'corrupt' else make_bad_zip(kind)
+    response = app.test_client().post('/api/import',
+                                      data={'project':(io.BytesIO(payload),'bad.stpx','application/zip')},
+                                      content_type='multipart/form-data')
+    assert response.status_code == 400
+    manager = app.extensions['seethrough_jobs']
+    if manager.runs_dir.exists():
+        assert not list(manager.runs_dir.rglob('evil.txt')), 'zip-slip 成员不得落盘'
+
+
+def test_project_import_rejects_wrong_extension_or_missing_field(app):
+    response = app.test_client().post('/api/import',
+                                      data={'project':(io.BytesIO(b'x'),'notes.txt','text/plain')},
+                                      content_type='multipart/form-data')
+    assert response.status_code == 400
+    assert app.test_client().post('/api/import', content_type='multipart/form-data').status_code == 400
+
+
+def test_pages_expose_project_controls(app):
+    legacy_artifacts(app)
+    client = app.test_client()
+    index_html = client.get('/').get_data(as_text=True)
+    assert 'id="importbtn"' in index_html and 'id="import-input"' in index_html
+    assert 'id="examples-row"' in index_html and 'id="clear-sel"' in index_html
+    viewer_html = client.get('/viewer/old-job/sample').get_data(as_text=True)
+    assert 'id="saveorder"' in viewer_html
+    index_js = client.get('/static/index.js').get_data(as_text=True)
+    assert '/api/import' in index_js and '/api/project/' in index_js
+    assert '/examples/' in index_js and 'indexedDB' in index_js
+
+
+def test_examples_route_serves_repo_examples_and_rejects_traversal(app, tmp_path):
+    (tmp_path/'examples').mkdir()
+    (tmp_path/'examples'/'sample.png').write_bytes(b'example-bytes')
+    client = app.test_client()
+    response = client.get('/examples/sample.png')
+    assert response.status_code == 200 and response.data == b'example-bytes'
+    assert client.get('/examples/missing.png').status_code == 404
+    assert client.get('/examples/../secret.txt').status_code == 404
+    assert client.get('/examples/sub/../../secret.txt').status_code == 404
 
 
 @pytest.mark.parametrize('fail', [False, True])

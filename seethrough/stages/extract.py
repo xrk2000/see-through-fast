@@ -161,7 +161,7 @@ def save_part_inmem(tag, part_dict, crop=True):
     return part_dict
 
 
-def further_extract(layers, depths, depth_meta, fullpage, tblr_split=True, progress_cb=None):
+def further_extract(layers, depths, depth_meta, fullpage, lr_split=False, hair_split=False, progress_cb=None):
     def _cb(pct, note):
         if progress_cb:
             try:
@@ -201,7 +201,7 @@ def further_extract(layers, depths, depth_meta, fullpage, tblr_split=True, progr
         else:
             tag2pinfo['eyes'] = part_info
 
-    if tblr_split:
+    if lr_split:
         _cb(75, '左右拆分(手/眼/眉/耳)')
         tag_lr_split('handwear', tag2pinfo)
 
@@ -211,19 +211,19 @@ def further_extract(layers, depths, depth_meta, fullpage, tblr_split=True, progr
 
         tag_lr_split('ears', tag2pinfo)
 
-        if 'hair' in tag2pinfo:
-            _cb(78, '头发前后拆分(LaMa 补全)')
-            part_info = tag2pinfo.pop('hair')
-            try:
-                parts = cluster_inpaint_part(**part_info)
-            except Exception as e:
-                # 借鉴 ComfyUI-See-through:LaMa 失败时回退 OpenCV 补全
-                logger.info(f'[warn] LaMa hair split failed ({e}), fallback to cv2 inpaint')
-                parts = cluster_inpaint_part(inpaint='cv2', **part_info)
-            _cb(84, '头发前后分层')
-            parts.sort(key=lambda x: x['depth_median'])
-            tag2pinfo['hairf'] = parts[0]
-            tag2pinfo['hairb'] = parts[1]
+    if hair_split and 'hair' in tag2pinfo:
+        _cb(78, '头发前后拆分(LaMa 补全)')
+        part_info = tag2pinfo.pop('hair')
+        try:
+            parts = cluster_inpaint_part(**part_info)
+        except Exception as e:
+            # 借鉴 ComfyUI-See-through:LaMa 失败时回退 OpenCV 补全
+            logger.info(f'[warn] LaMa hair split failed ({e}), fallback to cv2 inpaint')
+            parts = cluster_inpaint_part(inpaint='cv2', **part_info)
+        _cb(84, '头发前后分层')
+        parts.sort(key=lambda x: x['depth_median'])
+        tag2pinfo['hairf'] = parts[0]
+        tag2pinfo['hairb'] = parts[1]
 
     # 鼻/嘴颜色恢复为原图
     _cb(86, '鼻/嘴颜色还原')

@@ -19,20 +19,23 @@
         <option value="turbo">伪彩</option>
       </select>
     </span>
-    <button id="showall">全显</button><button id="hideall">全隐</button>
-    <button id="exportpsd" hidden title="按当前列表顺序(自远及近)重新导出 PSD">导出调整后 PSD</button>
+    <button id="exportpsd" hidden title="按当前左栏顺序(顶=最近)重新导出 PSD">导出调整后 PSD</button>
+    <button id="saveorder" hidden title="把当前 z 序保存回原项目: 更新原 PSD / 深度 PSD / 顺序清单,再次打开即为新序,不生成新文件">保存</button>
     <span id="expstate"></span>
   </div>
 </header>
 <div class="vlayout">
-  <aside id="list"></aside>
+  <aside>
+    <div class="list-tools"><button id="showall">全显</button><button id="hideall">全隐</button></div>
+    <div id="list"></div>
+  </aside>
   <div id="stages">
     <div class="stage" id="stageL"><canvas id="cvL"></canvas></div>
     <div class="stage" id="stageR" hidden><canvas id="cvR"></canvas><span class="ptag" id="ptag">深度</span></div>
   </div>
 </div>
 <footer>
-  <span>部件模式:↑↓ 调整图层顺序后可"导出调整后 PSD";对照模式左彩色右深度(拉伸/伪彩仅为显示,落盘灰度为原始值)</span>
+  <span>部件模式:左栏自上而下 = 图层由近到远(顶=最上层);点击画布选中对应部件,画布上以框 + mask 高亮;拖拽行或 ↑↓ 调整 z 序后可"导出调整后 PSD"或"保存"写回原项目;对照模式左彩色右深度(拉伸/伪彩仅为显示,落盘灰度为原始值)</span>
   <span>缩放 <input type="range" id="zoom" min="25" max="200" value="100"> <span id="zv">100%</span></span>
   <span id="stat"></span>
 </footer>

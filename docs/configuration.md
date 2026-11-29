@@ -22,8 +22,10 @@
 | 无可用 CUDA，或总显存 `< 8` | `true` | 768 | 1024 |
 | `8 ≤ 总显存 < 10` | `true` | 1024 | 1024 |
 | `10 ≤ 总显存 < 14` | `true` | 1280 | 2048 |
-| `14 ≤ 总显存 < 18` | `true` | 1536 | 2048 |
-| 总显存 `≥ 18` | `false` | 2048 | 2048 |
+| `14 ≤ 总显存 < 18` | `true` | 1280 | 2048 |
+| 总显存 `≥ 18` | `false` | 1280 | 2048 |
+
+默认推理分辨率对齐 See-through 上游默认值 1280；显存充足的档位不再自动上调，想要更高分辨率时手动选择（▲▼ 步进或下拉）。
 
 `GET /api/recommend` 返回原始推荐，未验证 NF4 可用性；首页会探测 NF4，不可用时取消勾选。CLI / Python 的自动 NF4 不可用时回退 bf16，显式 `nf4=true` 则报错。MCP 将推荐结果作为显式 HTTP 参数发送，所以推荐 NF4 不等于已通过功能探测。无 CUDA 时返回推荐也不代表支持完整 CPU 推理。
 
@@ -39,7 +41,9 @@
 | `resolution_depth` | `768` | 深度分辨率，正整数；CLI / Python 的 `-1` 跟随导出画布 |
 | `steps` / `depth_steps` | `30` / `-1` | LayerDiff / 深度步数；正整数，深度 `-1` 使用模型默认值 |
 | `seed` | `42` | 整数随机种子 |
-| `tblr_split` | `false` | 开启左右及头发前后拆分 |
+| `lr_split` | `false` | 左/右拆分（手臂 / 眼睛 / 眉毛 / 耳朵） |
+| `hair_split` | `false` | 头发前后拆分（LaMa 补全） |
+| `tblr_split` | `false` | 兼容开关：同时开启以上两项拆分，单独生效值为两项与 `tblr_split` 的逻辑或 |
 | `decode_batch` | `1` | 透明 VAE 每批解码帧数，正整数 |
 | `attention` | `auto` | `auto`、`sdpa_flash`、`sdpa_cudnn`、`sage`、`flash` |
 | `activation_chunk_size` | `1024` | 激活分块大小，非负整数；`0` 关闭 |
@@ -80,7 +84,9 @@ HTTP 使用 multipart 表单；布尔值只有字符串 `1` 表示真，省略�
 
 前七个数值字段先执行 `int(float(value))`，无法解析时采用各自默认值。低显存冲突同样在提交时返回 400。HTTP 的 `resolution_depth=-1` 不具备 CLI 的“跟随画布”语义，即使页面选项提供了该值。
 
-HTTP / MCP 可提交的布尔字段为：`nf4`、`low_vram`、`frame_microbatch`、`vae_on_cpu`、`tblr_split`、`no_stage_offload`、`group_offload`、`compile`、`vram_trace`。它们不提供 `decode_batch`、模型目录 / 来源、保存开关或进度条参数；Web 解码批次固定为 1。未识别的 HTTP 字段不参与配置。
+HTTP / MCP 可提交的布尔字段为：`nf4`、`low_vram`、`frame_microbatch`、`vae_on_cpu`、`lr_split`、`hair_split`、`tblr_split`、`no_stage_offload`、`group_offload`、`compile`、`vram_trace`。它们不提供 `decode_batch`、模型目录 / 来源、保存开关或进度条参数；Web 解码批次固定为 1。未识别的 HTTP 字段不参与配置。
+
+首页推理分辨率下拉提供常用档位（768 / 1024 / 1280 / 1536 / 2048），右侧 ▲▼ 按钮在 768–2048 之间按 128 步进微调（非常用值在选项中显示为“自定义”），提交后按同一归一化处理；CLI 接受任意正整数分辨率。
 
 ## 模型路径与环境变量
 
@@ -142,3 +148,5 @@ models/SeeThrough/
 | `testing` | `false` | Flask 设置 |
 
 默认图片通过 `create_app({"default_image": "example.png"})` 配置，解析后写入 Flask 的 `DEFAULT_IMAGE`。当前没有默认图片环境变量，也没有内置图片自动发现。`GET /api/default-image` 只读取运营者配置的文件，不接受查询参数指定路径；未配置或文件无效返回 404。
+
+任务完成后可在主界面任务卡下载**项目文件**（`.stpx`，zip 容器：输入图 + 全部产物 + 顺序元数据），或把已有 `.stpx` / `.zip` 通过任务列表上方的“导入项目”按钮恢复为已完成任务（新任务 ID，不重新推理）。部件查看器中调整 z 序后，“导出调整后 PSD”生成一次性新文件，“保存”把顺序写回原项目的 PSD / 深度 PSD / 元数据 / 清单。接口细节见[API](api.md#项目文件stpx)。

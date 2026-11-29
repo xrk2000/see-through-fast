@@ -105,6 +105,17 @@ python run_infer.py --srcp images --output output --nf4 --low_vram --resolution 
 
 WebUI 用于本地工作流，当前没有内置身份认证。默认保留回环地址监听；确需跨机器访问时，应在部署层提供访问控制。
 
+## 官方示例
+
+[examples/](examples/) 提供可直接用于试跑的示例图片：WebUI 输入卡底部的缩略图点击即选为输入图，也可作为 CLI 的 `--srcp` 输入。
+
+| 文件 | 说明 |
+|---|---|
+| [maid_whale_girl.png](examples/maid_whale_girl.png) | 女仆装鲸鱼娘全身像，长发丝、头饰、围裙与尾巴遮挡关系复杂（1152×2048） |
+| [test_image.png](examples/test_image.png)、[test_image1.png](examples/test_image1.png) 至 [test_image4.png](examples/test_image4.png) | 上游 See-through 项目的标准示例输入（928×1232） |
+
+示例图片协议：鲸鱼娘形象基于上善无形原创角色二创（源 [b23.tv/3dNz55h](https://b23.tv/3dNz55h)），依 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 非商业使用，二创同协议授权；其余示例图来自上游 [See-through](https://github.com/shitagaki-lab/see-through) 仓库，按其仓库条款使用。
+
 ## 来源与致谢
 
 - [See-through](https://github.com/shitagaki-lab/see-through)：模型与基础方法。

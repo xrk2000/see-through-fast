@@ -191,7 +191,7 @@ def test_structured_progress_is_monotonic_and_does_not_parse_logs(web):
         observed.append(job['progress'])
     web.engine.during_run = emit
     web.manager.run_job(job)
-    assert observed[:6] == [15, 25, 35, 45, 57, 70]
+    assert observed[:6] == [27, 50, 65, 80, 84, 88]
     assert observed == sorted(observed)
     assert job['progress'] == 100
 

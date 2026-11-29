@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from seethrough.config import InferenceConfig, SUBMIT_PARAMETER_SCHEMA, normalize_web_config
+from seethrough.config import InferenceConfig, SUBMIT_PARAMETER_SCHEMA, effective_split_flags, normalize_web_config
 from seethrough.runtime import placement
 
 
@@ -99,6 +99,19 @@ def test_http_boolean_and_zero_semantics(value, expected):
     assert cfg['resolution'] == 2048 and cfg['steps'] == 30 and cfg['resolution_depth'] == 768
     with pytest.raises(ValueError, match='attention'):
         normalize_web_config({'vae_on_cpu': '1', 'attention': 'sdpa_flash'})
+
+
+@pytest.mark.parametrize('form,expected', [
+    ({}, {'lr_split': False, 'hair_split': False}),
+    ({'lr_split': '1'}, {'lr_split': True, 'hair_split': False}),
+    ({'hair_split': '1'}, {'lr_split': False, 'hair_split': True}),
+    ({'tblr_split': '1'}, {'lr_split': True, 'hair_split': True}),
+    ({'lr_split': '1', 'tblr_split': '0'}, {'lr_split': True, 'hair_split': False}),
+])
+def test_split_flags_are_independent_and_legacy_tblr_enables_both(form, expected):
+    cfg = normalize_web_config(form)
+    assert effective_split_flags(cfg) == expected
+    assert effective_split_flags(InferenceConfig(**cfg)) == expected
 
 
 @pytest.mark.parametrize('enabled', [False, True])
