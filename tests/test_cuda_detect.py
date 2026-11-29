@@ -67,13 +67,47 @@ def test_unverified_gpu_reports_warning(monkeypatch, capsys):
     assert '验证范围' in info['warning'] and info['warning']
 
 
+@pytest.mark.parametrize('smi,cuda,torch_v,expected', [
+    ('NVIDIA GeForce RTX 5080, 617.42', '13.0', '2.10.0+cu130', True),    # 本机组合
+    ('NVIDIA GeForce RTX 4090, 572.16', '12.8', '2.10.0+cu128', True),    # cu128 最低驱动
+    ('NVIDIA GeForce RTX 4090, 566.36', '12.8', '2.10.0+cu128', False),   # 老 40 系驱动 + cu128
+    ('NVIDIA GeForce RTX 4090, 566.36', '12.6', '2.10.0+cu126', True),    # cu126 档
+    ('NVIDIA GeForce RTX 4090, 560.94', '12.6', '2.10.0+cu126', True),    # 560 边界
+    ('NVIDIA GeForce RTX 5080, 572.16', '13.0', '2.10.0+cu130', False),   # cu130 需要 581
+    ('NVIDIA GeForce RTX 4090, 581.15', 'unknown', '2.10.0', True),       # 未知 CUDA 版本放行
+])
+def test_check_compat_gate(smi, cuda, torch_v, expected):
+    from tools.cuda_detect import check_compat
+    ok, msg = check_compat(smi, cuda, torch_v)
+    assert ok is expected
+    assert msg
+    if not expected:
+        assert 'nvidia.com/drivers' in msg
+        assert 'install_env.bat --cuda' in msg
+
+
+def test_check_compat_error_message_suggests_fallback():
+    from tools.cuda_detect import check_compat
+    ok, msg = check_compat('NVIDIA GeForce RTX 4070, 566.36', '12.8', '2.10.0+cu128')
+    assert not ok and '--cuda 126' in msg
+
+
 def test_real_nvidia_smi_on_this_machine():
-    '''本机是 RTX 5080 + 新驱动,必须落在 cu130 档(与 constraints/windows-cu130.txt 一致)。'''
+    '''真实 nvidia-smi 的端到端冒烟测试。
+
+    只校验"能跑通且输出自洽",不绑定具体显卡——否则在别的机器上跑
+    `pytest` 会因型号/驱动不同而失败(公开仓库的常见坑)。
+    50 系 + 驱动 >=581 时应落在 cu130(与 constraints/windows-cu130.txt 一致)。
+    '''
     if sys.platform != 'win32':
         pytest.skip('Windows only')
     proc = subprocess.run([sys.executable, str(ROOT / 'tools' / 'cuda_detect.py')],
-                          capture_output=True, text=True)
-    assert proc.returncode == 0, proc.stderr
+                          capture_output=True, text=True, encoding='utf-8')
+    if proc.returncode != 0:
+        pytest.skip(f'no usable NVIDIA GPU on this machine: {proc.stderr.strip()[:200]}')
     info = json.loads(proc.stdout)
-    assert info['index'] == 'cu130'
-    assert '5080' in info['gpu']
+    assert info['index'] in ('cu126', 'cu128', 'cu130')
+    assert info['gpu'] and info['driver']
+    major = int(info['driver'].split('.')[0])
+    if info['gpu'].startswith('NVIDIA GeForce RTX 5') and major >= 581:
+        assert info['index'] == 'cu130'
