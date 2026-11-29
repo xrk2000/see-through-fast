@@ -270,6 +270,54 @@ def test_reorder_save_writes_z_order_back_into_original_project(app):
     assert not (folder/'stage3_sample_adjusted.psd').exists()
 
 
+def test_repeat_save_and_export_use_stable_files_without_duplicate_results(app):
+    from psd_tools import PSDImage
+    folder = _part_fixtures(app)
+    manager = app.extensions['seethrough_jobs']
+    preview = {'name': 'stage 1', 'viewer': '/viewer/old-job/sample'}
+    previous = {'name': 'sample', 'psd': '/runs/old-job/out/sample.psd', 'preview': 'old'}
+    job = {'id': 'old-job', 'dir': str(folder.parent), 'results': [preview, previous]}
+    manager.add_job(job)
+    body = {'order': [1, 0], 'order_files': ['01_front.png', '00_back.png']}
+    client = app.test_client()
+    for save in (True, True, False):
+        res = client.post('/viewer/old-job/sample/reorder', json={**body, 'save': save})
+        assert res.status_code == 200, res.get_data(as_text=True)
+        assert res.get_json()['order'] == ['front', 'back']
+        psd = PSDImage.open(folder / Path(res.get_json()['psd']).name)
+        assert [layer.name for layer in psd] == ['front', 'back']
+        assert len(job['results']) == 2 and job['results'][0] == preview
+
+
+@pytest.mark.parametrize('invalid', [{'save': 'false'}, {'order_files': ['bad', 'bad']}])
+def test_invalid_reorder_preserves_original(app, invalid):
+    folder = _part_fixtures(app)
+    main = folder / 'sample.psd'
+    before = main.read_bytes()
+    res = app.test_client().post('/viewer/old-job/sample/reorder',
+                                 json={'save': True, 'order': [1, 0], **invalid})
+    assert res.status_code == 400 and main.read_bytes() == before
+
+
+def test_invalid_sidecar_preserves_original_outputs(app):
+    folder = _part_fixtures(app)
+    sidecar = folder / 'sample.psd.json'
+    sidecar.write_text('incomplete', encoding='utf-8')
+    before = {p: p.read_bytes() for p in folder.rglob('*') if p.is_file()}
+    res = app.test_client().post('/viewer/old-job/sample/reorder', json={'order': [1, 0], 'save': True})
+    assert res.status_code == 400
+    assert all(p.read_bytes() == original for p, original in before.items())
+
+
+def test_reorder_rejects_excess_work_before_writing(app, monkeypatch):
+    from seethrough.web import reorder
+    folder = _part_fixtures(app)
+    monkeypatch.setattr(reorder, 'MAX_LAYER_PIXELS', 30)  # two padded 6×4 layers
+    res = app.test_client().post('/viewer/old-job/sample/reorder', json={'order': [1, 0]})
+    assert res.status_code == 400
+    assert not (folder / 'stage3_sample_adjusted.psd').exists()
+
+
 def test_reorder_save_skips_depth_psd_when_depths_are_missing(app):
     from psd_tools import PSDImage
     folder = _part_fixtures(app, with_depths=False)

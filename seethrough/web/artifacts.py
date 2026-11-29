@@ -141,10 +141,12 @@ def stage_preview_parts(job, zparts, srcname):
     return None
 
 
-def build_results(job, outdir):
-    '''扫描输出目录,为主 PSD 生成合成预览与图层缩略图拼板'''
+def build_results(job, outdir, *, psd_names=None):
+    '''为指定主 PSD 生成预览；任务首次完成时扫描整个输出目录。'''
     results = []
-    psds = [f for f in os.listdir(outdir) if f.lower().endswith('.psd') and not f.endswith('_depth.psd')]
+    psds = psd_names if psd_names is not None else [
+        f for f in os.listdir(outdir) if f.lower().endswith('.psd') and not f.endswith('_depth.psd')
+    ]
     for psd_name in sorted(psds):
         base = psd_name[:-4]
         r = {

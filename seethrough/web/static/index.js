@@ -183,7 +183,7 @@ for(const ex of EXAMPLES){
   examplesRow.append(item);
 }
 async function loadExample(name,label){
-  const version=selectionVersion;
+  const version=++selectionVersion;
   try{
     const r=await fetch('/examples/'+name);
     if(!r.ok)throw new Error('example unavailable');
@@ -194,6 +194,8 @@ async function loadExample(name,label){
     renderSelection();
     persistSelection();
   }catch(error){
+    if(selectionVersion!==version)return;
+    fileCount.textContent=selectedFiles.length?('已选 '+selectedFiles.length+' 张'):fileHint;
     alert('示例图加载失败: '+label);
   }
 }
@@ -237,7 +239,7 @@ async function restoreSelection(){
       req.onerror=()=>reject(req.error);
     });
   }catch(_){return false}
-  if(!files.length)return false;
+  if(!files.length||selectionVersion!==STARTUP_VERSION)return false;
   selectedFiles=files;
   renderSelection();
   return true;
@@ -281,7 +283,7 @@ document.getElementById('res_up').onclick=()=>setResolution(+document.getElement
 document.getElementById('res_down').onclick=()=>setResolution(+document.getElementById('resolution').value-RES_STEP);
 // 启动: 优先恢复上次的选择(本机缓存),没有才加载默认图片
 (async()=>{
-  if(!(await restoreSelection()))loadDefaultImage();
+  if(!(await restoreSelection())&&selectionVersion===STARTUP_VERSION)loadDefaultImage();
 })();
 refresh();setInterval(refresh,1500);
 document.getElementById('go').onclick=async()=>{

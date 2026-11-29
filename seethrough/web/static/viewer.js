@@ -99,7 +99,7 @@ function drawDepth(){
 }
 // 左画布合成完成后的选中部件叠加: mask 剪影 + 位置框(与图层同一张画布, 缩放同步)
 function overlaySelection(){
-  if(!sel||!sel.xyxy)return;
+  if(!sel||!sel.visible||!sel.xyxy)return;
   const r=sel.xyxy;
   if(sel.img&&sel.img.complete&&sel.img.naturalWidth)ctx.drawImage(maskCanvas(sel.img,r),r[0],r[1]);
   ctx.save();
@@ -112,12 +112,17 @@ function overlaySelection(){
 // 部件模式取反 —— 顶=最近(图层面板最上层), 参考底在最下; 导出仍按数组序提交(远→近)。
 function setSel(it){
   sel=it;
+  dimg=null;
   for(const o of imgs)if(o.rowEl)o.rowEl.classList.toggle('sel',o===sel);
   if(it&&it.tag!==undefined){
     let durl=it.durl;
     if(!durl){const dm=DEPTHS.find(d=>d.tag===it.tag);if(dm)durl=dm.url}
-    dimg=null;
-    if(durl){dimg=new Image();dimg.onload=()=>{drawDepth();redraw()}}
+    if(durl){
+      const image=new Image();
+      dimg=image;
+      image.onload=()=>{if(dimg===image)drawDepth()};
+      image.src=durl;
+    }
   }
   updateStageR();
   drawDepth();
@@ -166,7 +171,7 @@ function mkRow(it){
   tag.textContent=(isRef?'':(String(it.i).padStart(2,'0')+'  '))+it.tag+
     (it.median!==undefined?'  ·'+it.median.toFixed(2):'');
   cb.onclick=e=>e.stopPropagation();   // 勾选只改可见性, 不触发行点击
-  cb.onchange=()=>{it.visible=cb.checked;redraw()};
+  cb.onchange=()=>{it.visible=cb.checked;if(!it.visible&&sel===it)setSel(null);else redraw()};
   const soloBtn=document.createElement('button');soloBtn.className='solo';soloBtn.textContent='单独看';
   soloBtn.onclick=e=>{e.stopPropagation();solo(it);setSel(it)};
   row.append(cb,tag,soloBtn);
@@ -277,7 +282,7 @@ function loadSet(which){
   ref.img.onload=()=>{if(gen===setGen)redraw()};
   ref.img.src=FULL.url;imgs.push(ref);
   (which==='P'?PARTS:LAYERS).forEach((p,i)=>{
-    const o={img:new Image(),visible:true,i:i,tag:p.tag,
+    const o={img:new Image(),visible:true,i:i,tag:p.tag,part:p,
              median:which==='P'?p.median:undefined,
              xyxy:which==='P'?p.xyxy:undefined,
              durl:which==='P'?p.durl:undefined};
@@ -297,16 +302,19 @@ function loadSet(which){
   });
   renderList();
 }
+function orderRequest(parts){
+  return {order:parts.map(p=>PARTS.indexOf(p)),order_files:parts.map(p=>p.file)};
+}
 document.getElementById('exportpsd').onclick=async()=>{
   const btn=document.getElementById('exportpsd'),st=document.getElementById('expstate');
   if(btn.disabled)return;
   const m=location.pathname.match(/^\/viewer\/([^/]+)\/(.+)$/);
   if(!m||!PARTS.length)return;
-  const order=imgs.slice(1).map(it=>it.i);   // imgs 数组序(远→近 = PSD 底→顶)
+  const payload=orderRequest(imgs.slice(1).map(it=>it.part));
   btn.disabled=true;btn.textContent='导出中…';st.textContent='';
   try{
     const r=await fetch(`/viewer/${m[1]}/${m[2]}/reorder`,{
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({order})});
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     const d=await r.json();
     if(!r.ok||d.error)st.textContent=d.error||'导出失败';
     else{const link=document.createElement('a');link.className='dl';link.href=d.psd;link.download='';link.textContent='下载调整后 PSD';st.replaceChildren(link);}
@@ -319,15 +327,20 @@ document.getElementById('saveorder').onclick=async()=>{
   if(btn.disabled)return;
   const m=location.pathname.match(/^\/viewer\/([^/]+)\/(.+)$/);
   if(!m||!PARTS.length)return;
-  const order=imgs.slice(1).map(it=>it.i);
+  const savedParts=imgs.slice(1).map(it=>it.part);
   btn.disabled=true;btn.textContent='保存中…';st.textContent='';
   try{
     const r=await fetch(`/viewer/${m[1]}/${m[2]}/reorder`,{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({order,save:true})});
+      body:JSON.stringify({...orderRequest(savedParts),save:true})});
     const d=await r.json();
     if(!r.ok||d.error)st.textContent=d.error||'保存失败';
     else{
+      PARTS.splice(0,PARTS.length,...savedParts);
+      if(curSet==='P'){
+        for(const it of imgs.slice(1))it.i=PARTS.indexOf(it.part);
+        renderList();
+      }
       const ok=document.createElement('span');ok.textContent='已保存 ✓';
       const note=document.createElement('span');note.textContent=' (原 PSD 与顺序已更新)';
       const link=document.createElement('a');link.className='dl';link.href=d.psd;link.download='';link.textContent='下载更新后 PSD';
@@ -341,7 +354,7 @@ document.getElementById('showall').onclick=()=>{
   syncCbs();redraw()};
 document.getElementById('hideall').onclick=()=>{
   for(let k=1;k<imgs.length;k++)imgs[k].visible=false;
-  syncCbs();redraw()};
+  syncCbs();setSel(null)};
 document.getElementById('zoom').oninput=()=>applyZoom();
 document.getElementById('mode').onchange=e=>setMode(e.target.value);
 document.getElementById('ddisp').onchange=e=>{dshow=e.target.value;drawDepth()};

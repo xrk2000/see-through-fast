@@ -152,6 +152,8 @@ curl -F "files=@input.png" -F "nf4=1" -F "resolution=1280" -F "export_size=2048"
 
 返回 `order` 是 tag 数组。重排需要现有部件清单和主 PSD，缺失为 404，排列无效为 400；重复操作覆盖同名 adjusted 文件，不替换原主 PSD。
 
+查看器还会发送 `order_files`，即按远到近排列的完整部件文件名数组。文件名在保存后仍然稳定。服务端优先按这些文件名定位部件，以支持同一页面连续保存和导出。只传 `order` 的客户端应在保存后重新读取清单索引。`save` 只接受 JSON 布尔值。
+
 请求体可加 `"save": true` 把当前 z 序**保存回原项目**（不生成 adjusted 文件）：按远到近顺序重写主 PSD `<src>.psd`（保持裁剪层 + xyxy 偏移的原表示）、深度 PSD `<src>_depth.psd`（仅当全部部件都有深度文件，否则保留原文件）、`<src>.psd.json` 的 `parts` 键序、`stage3_parts/<srcname>/manifest.json`（条目按新顺序重排并把 `i` 重新编号为 0..n-1，文件名不变）以及 `stage3_<srcname>_zorder.txt`。保存后再次打开查看器默认即为新 z 序。成功返回：
 
 ```json
@@ -166,7 +168,9 @@ curl -F "files=@input.png" -F "nf4=1" -F "resolution=1280" -F "export_size=2048"
 
 任务完成时在任务目录写出 `project.json`：`{"format":"see-through-project","version":1,"id":…,"created":…,"files":[…],"cfg":{…},"t0":…,"t1":…,"memory":…}`。`GET /api/project/<jid>` 把任务目录打包为 zip 容器（根 `project.json` + `in/` + `out/`）下载为 `see-through-<jid>.stpx`；PNG / PSD 成员不压缩，其余 deflate。缺失 `project.json` 的旧目录会按磁盘内容合成最小元数据。
 
-`POST /api/import` 接受 `.stpx` / `.zip`：校验 zip 合法性、根 `project.json` 的 `format` / `version` / `files` / `cfg` 字段，拒绝绝对路径与 `..` 成员（zip-slip）及超过 4 GiB 的包。通过后解压到**新任务 ID** 的目录（原 ID 记入 `project.json.original_id`），按产物重建 `results` 并注册为 `done` 任务（阶段文字“已导入”），不重新推理；成功返回 `{"id":"新任务ID","files":[…]}`，失败为 400 中文说明。导入任务同样可再次导出、打开查看器、保存 z 序。
+`POST /api/import` 接受 `.stpx` / `.zip`。项目包须包含有效的根 `project.json`。`in/` 接受 PNG、JPEG、WebP，`out/` 还可包含 PSD、JSON 和 TXT。上传与解压总量分别限 4 GiB，单个成员限 1 GiB，项目元数据限 256 KiB，其他 JSON 限 2 MiB，每包最多 4096 个成员。非法路径、重复成员和超出限制的包会被拒绝。
+
+导入成功返回 `{"id":"新任务ID","files":[…]}`。任务状态为 `done`，原 ID 记入 `project.json.original_id`。任务卡从包内现有文件恢复 PSD、查看器和预览链接。缺少预览的项目仍可下载 PSD。导入任务支持再次导出、打开查看器和保存 z 序。
 
 ## MCP stdio
 

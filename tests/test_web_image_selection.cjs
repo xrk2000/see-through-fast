@@ -20,7 +20,23 @@ class Element{
   contains(element){return this===element||this.children.includes(element)}
   set innerHTML(value){assert.equal(this.id,'jobs','File previews must use safe DOM/textContent');this.html=value}
 }
-function page(initial={name:'官方示例.png',url:'/api/default-image'}){
+function delayedCache(){
+  const read={};
+  const saved=[];
+  const db={transaction(storeName,mode){
+    if(mode==='readonly')return {objectStore:()=>({getAll:()=>read})};
+    const tx={objectStore:()=>({clear(){saved.length=0},put(file,i){saved[i]=file}})};
+    queueMicrotask(()=>tx.oncomplete());
+    return tx;
+  }};
+  const indexedDB={open(){
+    const req={result:db};
+    queueMicrotask(()=>req.onsuccess());
+    return req;
+  }};
+  return {indexedDB,saved,finish(files){read.result=files;read.onsuccess()}};
+}
+function page(initial={name:'官方示例.png',url:'/api/default-image'},indexedDB){
   const ids=['jobs','files','image-input','input-previews','fcount','go','default-image-data',
     'importbtn','import-input','examples-row','clear-sel',
     'resolution','res_up','res_down','export_size','resolution_depth','steps','seed','attention',
@@ -31,8 +47,8 @@ function page(initial={name:'官方示例.png',url:'/api/default-image'}){
   for(const [id,value] of Object.entries({resolution:'1536',export_size:'2048',resolution_depth:'768',steps:'30',seed:'42',attention:'auto',activation_chunk_size:'1024'}))elements[id].value=value;
   const download=deferred(),body=deferred(),window=new Element();
   const created=[],revoked=[],requests=[],alerts=[],submissions=[],imports=[];
-  const controls={submitOK:true,submitError:false,submitGate:null};
-  const context={document:{getElementById:id=>elements[id],createElement:tag=>new Element(tag)},window,
+  const controls={submitOK:true,submitError:false,submitGate:null,examples:new Map()};
+  const context={document:{getElementById:id=>elements[id],createElement:tag=>new Element(tag)},window,indexedDB,
     File,FormData,console,alert:message=>alerts.push(message),setInterval:()=>0,
     URL:{createObjectURL:file=>{const url='blob:'+created.length;created.push({url,file});return url},revokeObjectURL:url=>revoked.push(url)},
     fetch:async(url,options)=>{
@@ -56,6 +72,7 @@ function page(initial={name:'官方示例.png',url:'/api/default-image'}){
       }
       if(url.startsWith('/examples/')){
         assert.equal(options,undefined);
+        if(controls.examples.has(url))return controls.examples.get(url).promise;
         return {ok:true,blob:async()=>new Blob(['example bytes'],{type:'image/png'})};
       }
       throw Error('Unexpected request '+url);
@@ -174,9 +191,67 @@ test('example thumbnail selects the official example as the input',async()=>{
   await settle();
   assert.equal(p.elements.fcount.textContent,'已选 1 张');
   assert.deepEqual(names(p),['maid_whale_girl.png']);
+  assert.ok(p.requests.includes('/examples/maid_whale_girl.png'));
   assert.equal(p.elements['clear-sel'].hidden,false);
   await p.submit();
   await capture(p,[{name:'maid_whale_girl.png',bytes:'example bytes'}]);
+});
+
+for(const staleResult of ['success','error'])test(`latest example survives an older ${staleResult} and a late default`,async()=>{
+  const p=page();await settle();
+  const slow=deferred();
+  p.controls.examples.set('/examples/test_image.png',slow);
+  const buttons=p.elements['examples-row'].children;
+  const first=buttons[0].onclick();
+  await buttons[1].onclick();
+  if(staleResult==='success')slow.resolve({ok:true,blob:async()=>new Blob(['older'])});
+  else slow.reject(Error('offline'));
+  await first;
+  p.headers();p.body('default');await settle();
+  assert.deepEqual(names(p),['test_image1.png']);
+  assert.deepEqual(p.alerts,[]);
+  assert.equal(p.created.length,1);
+  await p.submit();
+  assert.equal(await p.submissions[0].form.get('files').text(),'example bytes');
+});
+
+for(const method of ['pick','clear'])test(`${method} wins while an example body is loading`,async()=>{
+  const p=page(null);await settle();
+  p.drop([new File(['initial'],'initial.png')]);
+  const response=deferred(),body=deferred();
+  p.controls.examples.set('/examples/test_image.png',response);
+  const pending=p.elements['examples-row'].children[0].onclick();
+  response.resolve({ok:true,blob:()=>body.promise});await settle();
+  if(method==='pick')p.pick([new File(['manual'],'manual.png')]);
+  else p.elements['clear-sel'].onclick();
+  body.resolve(new Blob(['late']));await pending;
+  assert.deepEqual(names(p),method==='pick'?['manual.png']:[]);
+});
+
+for(const method of ['drop','example','clear'])test(`a delayed IndexedDB read respects ${method}`,async()=>{
+  const cache=delayedCache();
+  const p=page(undefined,cache.indexedDB);await settle();
+  let expected=[];
+  if(method==='example'){
+    await p.elements['examples-row'].children[0].onclick();
+    expected=['test_image.png'];
+  }else{
+    p.drop([new File(['user'],'user.png')]);
+    if(method==='clear')p.elements['clear-sel'].onclick();
+    else expected=['user.png'];
+  }
+  cache.finish([new File(['cache'],'cache.png')]);await settle();
+  assert.deepEqual(names(p),expected);
+  assert.deepEqual(cache.saved.map(file=>file.name),expected);
+  assert.ok(!p.requests.includes('/api/default-image'));
+});
+
+test('cached files take priority over the default on an untouched page',async()=>{
+  const cache=delayedCache();
+  const p=page(undefined,cache.indexedDB);await settle();
+  cache.finish([new File(['cache'],'cache.png')]);await settle();
+  assert.deepEqual(names(p),['cache.png']);
+  assert.ok(!p.requests.includes('/api/default-image'));
 });
 
 test('clear button cancels the selection and hides itself',async()=>{

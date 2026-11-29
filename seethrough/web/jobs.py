@@ -50,6 +50,7 @@ class JobManager:
         self.jobs = {}
         self.queue = queue.Queue()
         self.lock = threading.RLock()
+        self.artifact_lock = threading.Lock()
         self.worker_broken = ''
         self._engine = engine
         self._engine_factory = engine_factory or _default_engine
@@ -236,8 +237,9 @@ class JobManager:
             final = self.artifacts.build_results(job, str(folder / 'out'))
             # Keep intermediate previews while replacing completion placeholders.
             previews = [item for item in results_extra if 'preview' in item or 'viewer' in item]
-            self._update(job, results=previews + final, status='done', progress=100, stage='完成')
-            self._write_project_file(job, folder, names, cfg)
+            with self.artifact_lock:
+                self._write_project_file(job, folder, names, cfg)
+                self._update(job, results=previews + final, status='done', progress=100, stage='完成')
         except (Exception, SystemExit) as error:
             failed = True
             self._error(job, error)

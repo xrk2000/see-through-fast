@@ -80,8 +80,8 @@ function defaultData(){
     ],
     depths:[{i:0,tag:'layer-far',url:'/runs/job1/out/stage2_depths/sample/00.png'}],
     parts:[
-      {i:0,tag:'part-far',url:'/runs/job1/out/stage3_parts/sample/00.png',durl:'/runs/job1/out/stage3_parts/sample/00_depth.png',median:3.0,xyxy:[0,0,20,20]},
-      {i:1,tag:'part-near',url:'/runs/job1/out/stage3_parts/sample/01.png',durl:'/runs/job1/out/stage3_parts/sample/01_depth.png',median:0.0,xyxy:[0,0,20,20]}
+      {i:0,file:'00.png',tag:'part-far',url:'/runs/job1/out/stage3_parts/sample/00.png',durl:'/runs/job1/out/stage3_parts/sample/00_depth.png',median:3.0,xyxy:[0,0,20,20]},
+      {i:1,file:'01.png',tag:'part-near',url:'/runs/job1/out/stage3_parts/sample/01.png',durl:'/runs/job1/out/stage3_parts/sample/01_depth.png',median:0.0,xyxy:[0,0,20,20]}
     ],
     full:{tag:'full',url:'/runs/job1/out/stage1_sample.png'}
   };
@@ -317,4 +317,32 @@ test('hit test uses the true part box, not an oversized rectangle',async()=>{
   viewer.ids.cvL.emit('click',{offsetX:125,offsetY:75});  // canvas (250,150) 在框外
   await viewer.flush();
   assert.equal(rows(viewer).filter(r=>r.classes.has('sel')).length,0);
+});
+
+test('save twice, export and reopen the parts set keep the same file order',async()=>{
+  const viewer=runViewer({hash:'#parts'});
+  await viewer.flush();
+  rows(viewer)[1].children[3].onclick({stopPropagation(){}});
+  for(const button of ['saveorder','saveorder','exportpsd']){
+    await viewer.ids[button].onclick();
+    const body=JSON.parse(viewer.calls.at(-1).options.body);
+    assert.deepEqual(body.order_files,['01.png','00.png']);
+    assert.deepEqual(body.order,viewer.calls.length===1?[1,0]:[0,1]);
+  }
+  for(const value of ['L','P'])viewer.ids.vset.onchange({target:{value}});
+  assert.match(rowTag(viewer,0),/part-far/);
+  assert.deepEqual(await exportOrder(viewer),[0,1]);
+});
+
+test('compare mode loads depth for both layers and parts',async()=>{
+  for(const [hash,tag] of [['#depth','layer-far'],['#parts','part-near']]){
+    const viewer=runViewer({hash});
+    await viewer.flush();
+    viewer.ids.mode.onchange({target:{value:'cmp'}});
+    await viewer.flush();
+    assert.equal(viewer.ids.ptag.textContent,tag+' · 深度');
+    assert.ok(viewer.ids.cvR._ctx.draws>0);
+    viewer.ids.hideall.onclick();
+    assert.equal(rows(viewer).filter(r=>r.classes.has('sel')).length,0);
+  }
 });
