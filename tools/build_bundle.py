@@ -125,8 +125,8 @@ BF16_REPOS = ('seethroughv0.0.2_layerdiff3d', 'seethroughv0.0.1_marigold')
 
 def find_uv_python312():
     '''自动探测 uv 托管的 CPython 3.12 安装目录:优先 venv 的 pyvenv.cfg home,
-    其次常见 uv 托管目录(UV_PYTHON_INSTALL_DIR / %APPDATA%\\uv\\python /
-    ~/.local/share/uv/python / 用户级 D 盘约定)。'''
+    其次常见的 uv 托管目录(UV_PYTHON_INSTALL_DIR / %APPDATA%\\uv\\python /
+    ~/.local/share/uv/python / ~/uv/python)。'''
     import os
     import re
     env_dir = os.environ.get('UV_PYTHON_INSTALL_DIR')
@@ -137,7 +137,7 @@ def find_uv_python312():
     if appdata:
         candidates.append(Path(appdata) / 'uv' / 'python')
     candidates += [Path.home() / '.local' / 'share' / 'uv' / 'python',
-                   Path('D:/uv/python'), Path.home() / 'uv' / 'python']
+                   Path.home() / 'uv' / 'python']
     for base in candidates:
         if not base.is_dir():
             continue
@@ -223,6 +223,98 @@ def write_zip(zip_path, stage, top):
                      compress_type=compress)
 
 
+def scrub_stage(stage):
+    '''发行版脱敏:去掉构建机的绝对路径与无用组件。
+
+    - .venv/pyvenv.cfg 的 home 改成占位符 .\\python(start.bat 首启再改写为绝对路径),
+      避免把构建机的 uv/python 路径带进发行包;
+    - 删除 .venv/Scripts 下的控制台脚本(exe 里烧死了构建机解释器绝对路径,且运行时用不到);
+    - 清掉可能混入的缓存与临时文件。
+    返回删除/改写的条目列表,便于打印。
+    '''
+    done = []
+    venv = stage / '.venv'
+    cfg = venv / 'pyvenv.cfg'
+    if cfg.is_file() and (stage / 'python' / 'python.exe').is_file():
+        lines = []
+        for line in cfg.read_text(encoding='utf-8', errors='ignore').splitlines():
+            if line.strip().startswith('home'):
+                lines.append('home = .\\python')
+            else:
+                lines.append(line)
+        cfg.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+        done.append('pyvenv.cfg home -> .\\python')
+
+    scripts = venv / 'Scripts'
+    if scripts.is_dir():
+        keep = {'python.exe', 'pythonw.exe'}
+        for exe in sorted(scripts.glob('*.exe')):
+            if exe.name.lower() not in keep:
+                exe.unlink()
+                done.append(f'删除 {exe.relative_to(stage).as_posix()}')
+        # 激活/停用脚本里同样写死了构建机的 .venv 路径;全量包用 start.bat 启动,不需要它们
+        for act in sorted(scripts.iterdir()):
+            low = act.name.lower()
+            if act.is_file() and (low.startswith('activate') or low.startswith('deactivate')):
+                act.unlink()
+                done.append(f'删除 {act.relative_to(stage).as_posix()}')
+
+    junk_names = {'uv_download.zip', 'uv.zip'}
+    for path in sorted(stage.rglob('*')):
+        if path.is_dir() and path.name in ('__pycache__', '.pytest_cache'):
+            shutil.rmtree(path, ignore_errors=True)
+            done.append(f'删除目录 {path.relative_to(stage).as_posix()}')
+        elif path.is_file():
+            if path.suffix == '.pyc' or path.name in junk_names or path.name.startswith('_cu_tmp'):
+                path.unlink()
+                done.append(f'删除 {path.relative_to(stage).as_posix()}')
+    return done
+
+
+# 构建机特征串:出现在发行包里就说明脱敏没做干净。
+# 这里用拼接构造,避免本文件自身包含完整特征串而被自己的扫描命中。
+_USER = 'Administrator'
+LOCAL_MARKERS = (
+    ('C:\\Users\\' + _USER).encode(), ('C:/Users/' + _USER).encode(),
+    ('D' + ':\\uv').encode(), ('D' + ':/uv').encode(),
+    ('E' + ':\\code').encode(), ('E' + ':/code').encode(),
+)
+
+# 官方第三方二进制:内部烧录的是发布方构建机的路径,与我们的配置无关,不参与检查
+CLEAN_EXEMPT = ('.venv/Scripts/python.exe', '.venv/Scripts/pythonw.exe', 'uv.exe')
+CLEAN_EXEMPT_PREFIXES = ('python/',)
+
+
+def verify_clean(stage):
+    '''流式扫描 stage,确认没有残留构建机绝对路径;返回 [(相对路径, 命中串)]。'''
+    hits = []
+    chunk = 4 << 20
+    for path in stage.rglob('*'):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(stage).as_posix()
+        if rel in CLEAN_EXEMPT or rel.startswith(CLEAN_EXEMPT_PREFIXES):
+            continue
+        try:
+            with open(path, 'rb') as f:
+                prev, found = b'', None
+                while found is None:
+                    block = f.read(chunk)
+                    if not block:
+                        break
+                    window = prev + block
+                    for marker in LOCAL_MARKERS:
+                        if marker in window:
+                            found = marker
+                            break
+                    prev = block[-64:]
+            if found is not None:
+                hits.append((rel, found.decode('utf-8', 'replace')))
+        except OSError:
+            continue
+    return hits
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--no-zip', action='store_true', help='只生成 stage 目录')
@@ -265,6 +357,17 @@ def main(argv=None):
         extra, extra_size = stage_full(stage, venv_dir, python_dir, models_dir, args.model_set)
         total += extra_size
         print(f'全量包 stage 合计: {total / 1024 ** 3:.2f} GB')
+
+    # 发行前脱敏:去掉构建机绝对路径与无用组件,并复核
+    for item in scrub_stage(stage):
+        print(f'  脱敏: {item}')
+    hits = verify_clean(stage)
+    if hits:
+        print('错误: 发行包仍含本机路径,已中止:', file=sys.stderr)
+        for rel, marker in hits[:20]:
+            print(f'  {rel}  <- {marker}', file=sys.stderr)
+        return 1
+    print('脱敏检查通过: 未发现构建机绝对路径')
 
     if args.no_zip:
         print(f'stage 目录: {stage}  ({files} 个源码文件,合计 {total / 1024 ** 2:.1f} MB)')
