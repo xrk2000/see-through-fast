@@ -130,6 +130,7 @@ models/SeeThrough/
 
 - **可移植 venv**：包内 `.venv\Scripts\python.exe` 是解释器副本，stdlib 位置由 `pyvenv.cfg` 的 `home=` 决定。`start.bat` 首启（`:fix_home`）把 `home=` 幂等改写为包内 `python/` 的绝对路径，因此解压到任意目录均可运行；轻量包无 `python/` 目录时自动跳过。
 - **驱动门禁**：`start.bat` 启动前运行 `tools/cuda_detect.py --check`，把当前解释器已装 torch 的 CUDA 运行时（12.6/12.8/13.0）与 `nvidia-smi` 驱动主版本比对（最低要求 560/572/581）；不匹配给出中文错误与驱动升级指引，未装 torch 时放行。CUDA 运行时随 torch 轮子打包，驱动只需"够新"（前向兼容），因此包内不附带显卡驱动。
+- **发行前脱敏**：构建时把 `pyvenv.cfg` 的 `home` 写成占位符，并删除 `.venv\Scripts` 下的控制台脚本与 `activate*`（这些文件写死了构建机的解释器绝对路径，运行时也用不到）；随后流式扫描整个包，一旦发现构建机绝对路径就中止出包。因此全量包不带环境激活脚本——需要额外装包时用 `python -m pip` 或包内 `uv.exe`。
 
 ### WebUI 环境自检
 

@@ -148,6 +148,8 @@ WebUI 用于本地工作流，当前没有内置身份认证。默认保留回�
 
 ## 许可证
 
-上游 [See-through](https://github.com/shitagaki-lab/see-through) 以 **Apache License 2.0** 发布；本项目包含据此衍生的源码，按该许可证要求随附许可全文与声明，见 [LICENSE-See-through.txt](LICENSE-See-through.txt)（分发源码或一键包时须一并保留）。
+本项目以 **Apache License 2.0** 发布，全文见 [LICENSE](LICENSE)。可自由使用、修改和再分发（含商用），须保留版权与许可声明。
+
+本项目衍生于同样采用 Apache-2.0 的 [See-through](https://github.com/shitagaki-lab/see-through)，其许可原文一并随附于 [LICENSE-See-through.txt](LICENSE-See-through.txt)（分发源码或一键包时须保留）。
 
 模型权重的使用条件以各模型仓库的许可证与声明为准；示例图片来源见上节。
