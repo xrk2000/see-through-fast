@@ -44,6 +44,14 @@ INCLUDE_DIRS = ('seethrough', 'utils', 'annotators', 'modules', 'tools',
                 'constraints', 'examples', 'docs', 'tests')
 EXCLUDE_DIR_PARTS = {'__pycache__', '.pytest_cache', '.git', 'node_modules'}
 
+# 仅本机保留的开发者文档(见 .gitignore):不进分发包
+DEV_ONLY_FILES = {
+    'CHANGELOG.md',
+    'docs/architecture.md',
+    'docs/benchmarks.md',
+    'docs/structure_validation.md',
+}
+
 
 def _include_file(path, root):
     rel = path.relative_to(root)
@@ -52,10 +60,11 @@ def _include_file(path, root):
     return True
 
 
-def stage_tree(stage):
+def stage_tree(stage, root=None):
+    root = root or ROOT
     copied = 0
     for name in INCLUDE_DIRS:
-        src = ROOT / name
+        src = root / name
         if not src.is_dir():
             continue
         for path in sorted(src.rglob('*')):
@@ -63,11 +72,14 @@ def stage_tree(stage):
                 continue
             if path.is_dir():
                 continue
-            dest = stage / name / path.relative_to(src)
+            rel = (name / path.relative_to(src)).as_posix()
+            if rel in DEV_ONLY_FILES:
+                continue
+            dest = stage / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, dest)
             copied += 1
-    for path in sorted(ROOT.iterdir()):
+    for path in sorted(root.iterdir()):
         if not path.is_file():
             continue
         if path.name in ('uv.exe', 'uvx.exe', 'uvw.exe', 'uv.zip', 'uv_download.zip'):
@@ -75,6 +87,8 @@ def stage_tree(stage):
         if path.name.startswith('_cu_tmp'):
             continue
         if path.suffix == '.pyc':
+            continue
+        if path.name in DEV_ONLY_FILES:
             continue
         shutil.copy2(path, stage / path.name)
         copied += 1

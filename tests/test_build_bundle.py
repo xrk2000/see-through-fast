@@ -77,3 +77,26 @@ def test_verify_clean_catches_marker_across_chunk_boundary(tmp_path):
     payload = b'x' * ((4 << 20) - len(marker) // 2) + marker + b'y' * 1024
     (stage / 'blob.bin').write_bytes(payload)
     assert [h[0] for h in bb.verify_clean(stage)] == ['blob.bin']
+
+
+def test_stage_tree_skips_dev_only_docs(tmp_path):
+    root = tmp_path / 'root'
+    (root / 'docs').mkdir(parents=True)
+    (root / 'seethrough').mkdir()
+    (root / 'seethrough' / 'engine.py').write_text('x', encoding='utf-8')
+    (root / 'docs' / 'configuration.md').write_text('用户文档', encoding='utf-8')
+    (root / 'docs' / 'architecture.md').write_text('开发者文档', encoding='utf-8')
+    (root / 'docs' / 'benchmarks.md').write_text('开发者文档', encoding='utf-8')
+    (root / 'docs' / 'structure_validation.md').write_text('开发者文档', encoding='utf-8')
+    (root / 'README.md').write_text('readme', encoding='utf-8')
+    (root / 'CHANGELOG.md').write_text('开发者文档', encoding='utf-8')
+
+    stage = tmp_path / 'stage'
+    stage.mkdir()
+    bb.stage_tree(stage, root=root)
+    staged = {p.relative_to(stage).as_posix() for p in stage.rglob('*') if p.is_file()}
+
+    assert 'README.md' in staged
+    assert 'docs/configuration.md' in staged
+    assert 'seethrough/engine.py' in staged
+    assert not (staged & bb.DEV_ONLY_FILES)

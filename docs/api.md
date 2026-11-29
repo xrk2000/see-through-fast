@@ -1,6 +1,6 @@
 # 接口与集成
 
-[返回 README](../README.md) · [配置参考](configuration.md) · [架构说明](architecture.md)
+[返回 README](../README.md) · [配置参考](configuration.md)
 
 CLI、Python 引擎与 Web 工作队列共用推理实现；MCP 是纯标准库 HTTP 客户端。参数缺省行为并不相同，集成前先看[入口默认值](configuration.md#入口与默认值)。
 
@@ -226,4 +226,4 @@ MCP 的 stdout 是按行 JSON-RPC 协议流，启动时不会输出普通日志�
 
 [显存报告](../seethrough/runtime/memory.py)顶层字段为 `peak_allocated_bytes`、`peak_reserved_bytes`、`stages`、`configuration`、`allocator_environment`。每阶段含 `stage`、`seconds`，CUDA 可用时另含 allocated / reserved 当前值与峰值、驱动空闲 / 总量、分配器名称；原生分配器还提供 `inactive_split_bytes` 等计数。异常阶段可有 `error`。
 
-`configuration.budget` 为预算记录或 `null`；有记录时包含 `requested_gb`、`limit_gb`、`total_gb`、`fraction`、`device`、`source`。整图峰值跨阶段保留；Web `memory` 仅代表最近处理的图片，不是整批聚合。`reserved - allocated` 不等于直接测得的碎片量。具体硬件数据统一见[基准记录](benchmarks.md)。
+`configuration.budget` 为预算记录或 `null`；有记录时包含 `requested_gb`、`limit_gb`、`total_gb`、`fraction`、`device`、`source`。整图峰值跨阶段保留；Web `memory` 仅代表最近处理的图片，不是整批聚合。`reserved - allocated` 不等于直接测得的碎片量。具体硬件数据因设备而异，不作统一承诺。
