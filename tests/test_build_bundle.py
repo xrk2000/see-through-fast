@@ -51,12 +51,13 @@ def test_verify_clean_flags_local_paths_and_honours_exemptions(tmp_path):
     stage = make_stage(tmp_path)
     bb.scrub_stage(stage)
     (stage / 'seethrough').mkdir()
-    (stage / 'seethrough' / 'leak.py').write_text(
-        r'ROOT = "C:\Users\Administrator\boom"' + '\n', encoding='utf-8')
+    # 用工具里的标记常量构造,避免本文件自身含完整特征串(它也会被打进发行包)
+    (stage / 'seethrough' / 'leak.py').write_bytes(
+        b'ROOT = "' + bb.LOCAL_MARKERS[0] + b'\\\\boom"' + b'\n')
 
     # 官方第三方二进制里烧录的发布方路径不应误报
-    (stage / 'python' / 'python.exe').write_bytes(b'C:\\Users\\Administrator')
-    (stage / 'uv.exe').write_bytes(b'C:\\Users\\Administrator')
+    (stage / 'python' / 'python.exe').write_bytes(bb.LOCAL_MARKERS[0])
+    (stage / 'uv.exe').write_bytes(bb.LOCAL_MARKERS[0])
 
     hits = bb.verify_clean(stage)
     assert [h[0] for h in hits] == ['seethrough/leak.py']
