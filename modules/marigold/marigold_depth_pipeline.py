@@ -618,7 +618,7 @@ class MarigoldDepthPipeline(DiffusionPipeline):
 
         batch_empty_text_embed = batch_empty_text_embed.to(device=target_latent.device, dtype=target_latent.dtype)
         # 分帧组调用 UNet(0=全部帧一次调用,行为不变)。帧在 UNet 内被摊平为 batch 维
-        # (layerdiff3d forward 的 reshape),帧间无注意力/状态依赖,分组与整批 bit 级一致;
+        # (layerdiff3d forward 的 reshape),帧间无注意力/状态依赖,输出与整批调用一致(单测保证);
         # 低显存下把 batch 相关激活(注意力投影、norm 缓冲)按组缩小。
         denoise_chunk = 0 if not is_3d else max(0, int(getattr(self, 'denoise_chunk', 0)))
         with self.progress_bar(total=num_inference_steps) as progress_bar:

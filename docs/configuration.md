@@ -47,7 +47,7 @@
 | `decode_batch` | `1` | 透明 VAE 每批解码帧数，正整数 |
 | `attention` | `auto` | `auto`、`sdpa_flash`、`sdpa_cudnn`、`sage`、`flash` |
 | `activation_chunk_size` | `1024` | 激活分块大小，非负整数；`0` 关闭 |
-| `low_vram` | `false` | 将 LayerDiff UNet 跳连张量卸载到 CPU；开启时深度去噪也按 8 帧/组调用（bit 级一致） |
+| `low_vram` | `false` | 将 LayerDiff UNet 跳连张量卸载到 CPU；开启时深度去噪也按 8 帧/组调用（输出与整批一致） |
 | `frame_microbatch` | `false` | LayerDiff 逐帧处理，必须同时启用 `low_vram`；可能产生数值差异 |
 | `vae_on_cpu` | `false` | LayerDiff VAE 用 CPU float32 编解码；要求 `decode_batch=1`、`attention=auto` |
 | `group_offload` / `group_offload_blocks` | `false` / `1` | LayerDiff UNet 按组卸载，每组块数为正整数 |
@@ -59,7 +59,7 @@
 | `save_intermediate_images` | `false` | Python 配置名；CLI 对应 `--save_intermediates`，保存图层、深度等中间图 |
 | `save_to_psd` | Python `true`，CLI `false` | 导出主 PSD、深度 PSD 及部件 JSON |
 
-`low_vram` 或 `vae_on_cpu` 均与 `compile`、`group_offload`、`no_stage_offload` 冲突；这些组合直接报错。校验发生在 NF4 自动关闭冲突优化之前，因此不能靠 NF4 消除这类错误。`vae_on_cpu` 可以单独开启，不依赖 `low_vram`。三个开关只作用于 LayerDiff 管线（`low_vram` 额外使深度去噪按 8 帧/组调用，bit 级一致）；开关不会自动改变 NF4 或图层分辨率。
+`low_vram` 或 `vae_on_cpu` 均与 `compile`、`group_offload`、`no_stage_offload` 冲突；这些组合直接报错。校验发生在 NF4 自动关闭冲突优化之前，因此不能靠 NF4 消除这类错误。`vae_on_cpu` 可以单独开启，不依赖 `low_vram`。三个开关只作用于 LayerDiff 管线（`low_vram` 额外使深度去噪按 8 帧/组调用，输出与整批一致）；开关不会自动改变 NF4 或图层分辨率。
 
 生效的 NF4 会关闭 `compile` 和 `group_offload` 并记录提示。组件 / 阶段卸载仅在 `no_stage_offload`、生效的 `group_offload`、生效的 `compile` 全为假时启用。其他组合未统一禁止，不应假定多个开关叠加就更省显存。
 
@@ -146,6 +146,7 @@ WebUI 头部自检条展示 Python 解释器（版本/是否 venv）、CUDA（�
 | `SEETHROUGH_WEBUI` | MCP 目标地址；默认 `http://127.0.0.1:8765` |
 | `SEETHROUGH_MCP_AUTOSTART` | MCP 自动启动；默认开启，仅 `0`、`false`、`False` 关闭 |
 | `SEETHROUGH_PYTHON` | 仅 Windows 启动脚本选择 Python 使用，见下文 |
+| `SEETHROUGH_VRAM_SUMMARY` | 显存排查开关；`--vram_trace` 开启时额外输出每个阶段边界的 CUDA 分配器分段明细，默认关闭 |
 | `PYTORCH_ALLOC_CONF` / `PYTORCH_CUDA_ALLOC_CONF` | 已设置任意一个时，项目不覆盖分配器环境 |
 
 [Windows 启动脚本](../start.bat)先切换到项目根；解释器顺序为项目 `.venv` 下的 Python > `SEETHROUGH_PYTHON` > PATH 中的 `python`。默认启动 Web 并打开浏览器，`cli` 转发 CLI 参数，`mcp` 启动 MCP。Web / CLI 模式会检查并在缺失时安装依赖；MCP 模式跳过此检查。`SEETHROUGH_PYTHON` 不决定 MCP 自动启动 Web 所用解释器：后者固定使用 MCP 自身的 `sys.executable`。

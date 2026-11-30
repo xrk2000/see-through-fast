@@ -107,7 +107,7 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
     # 深度 VAE 留在 GPU:CPU float32 编解码的耗时代价(~10x)远超显存收益,
     # 边界回收 + 去噪分帧组已把深度峰值压到预算内
     configure_pipeline(pipe_md, activation_chunk_size, stage_offload, compile, False)
-    # 深度去噪按帧组切分(帧即 UNet batch 维,分组与整批 bit 级一致);低显存默认 8 帧/组
+    # 深度去噪按帧组切分(帧即 UNet batch 维,输出与整批一致);低显存默认 8 帧/组
     pipe_md.denoise_chunk = 8 if low_vram else 0
     pipe_md.memory_trace = trace
     pipe_md.step_callback = (lambda substage, current, total: on_progress(ProgressEvent("depth", "depth", current, total))) if on_progress else None
