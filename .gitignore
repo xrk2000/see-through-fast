@@ -15,6 +15,9 @@ _wheels/
 out_sage_*.png
 /*.log
 
+# 宣传素材草稿(选定后再入库或作为 Release 资产;不进分发包)
+/media/
+
 # 一键包本地组件(uv 由 install_env.bat / build_bundle.py 自行下载)
 /uv.exe
 /uvx.exe

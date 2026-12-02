@@ -7,6 +7,11 @@
   全量包  dist/see-through-fast-full-<日期>.zip     (~10 GB,开箱即用)
           轻量包内容 + .venv(cu128 完整环境)+ python/(独立 CPython)+
           models/SeeThrough 的 NF4 对;解压后直接 start.bat
+  全量分卷 dist/see-through-fast-full-<日期>.part{1..4}-*.zip
+          --split:同一 stage 拆成 4 个独立 zip(运行环境 / torch 的 CUDA 供应商 DLL /
+          layerdiff 模型 / marigold 模型),单卷 ≤ --max-part-gb(默认 4 GB 十进制);
+          附带 install_parts.bat/.ps1(收件方双击即校验 SHA-256 并依次解压)与
+          SHA256SUMS.txt(损坏时只需重传对应分卷)。内容与单文件全量包完全一致。
 
 全量包说明:
   - CUDA 运行时选 cu128:40/50 系通吃(驱动 >=572.16;50 系在该驱动以下本就无法工作),
@@ -22,6 +27,7 @@ uv.exe 优先取仓库根下已有的 ./uv.exe,否则依次从 GitHub / gh-proxy
   python tools/build_bundle.py --full --venv <dir> --python <dir> [--models <dir>]
       全量包;--venv 指向装好的 cu128 环境,--python 指向独立 CPython 安装目录
       (默认自动探测 uv 托管的 cpython-3.12),--models 默认取仓库 models/SeeThrough
+  python tools/build_bundle.py --full --split        全量包拆 4 个分卷(附安装脚本)
   python tools/build_bundle.py --no-zip              只生成 stage 目录,不打包
 """
 import argparse
@@ -138,6 +144,165 @@ STORED_SUFFIXES = {'.safetensors', '.png', '.jpg', '.jpeg', '.psd', '.zip',
 NF4_REPOS = ('seethroughv0.0.2_layerdiff3d_nf4', 'seethroughv0.0.1_marigold_nf4')
 BF16_REPOS = ('seethroughv0.0.2_layerdiff3d', 'seethroughv0.0.1_marigold')
 
+# ---- 全量分卷(--split) ----
+SUMS_NAME = 'SHA256SUMS.txt'
+INSTALL_BAT_NAME = 'install_parts.bat'
+INSTALL_PS1_NAME = 'install_parts.ps1'
+
+_TORCH_LIB_PREFIX = '.venv/Lib/site-packages/torch/lib/'
+# CUDA 供应商运行时 DLL(cuBLAS/cuDNN/cusparse 等,~3.2 GB,torch 自身 DLL 不在此列)。
+# torch 升级改变了 DLL 命名时,coverage 检查不会漏文件,但单卷体积可能超标并被
+# max-part-gb 拦下——届时更新这份前缀表即可。
+CUDA_DLL_PREFIXES = ('cublas', 'cudart', 'cudnn', 'cusolver', 'cusparse',
+                     'cufft', 'curand', 'nvrtc', 'nvjitlink', 'nvfuser', 'nv')
+
+
+def _is_torch_cuda_dll(rel):
+    if not rel.startswith(_TORCH_LIB_PREFIX):
+        return False
+    name = rel.rsplit('/', 1)[-1].lower()
+    return name.startswith(CUDA_DLL_PREFIXES)
+
+
+def split_buckets(model_set):
+    '''全量包分卷定义:[(标签, 中文说明, 相对路径谓词)]。
+
+    每卷一个独立 zip;谓词必须恰好覆盖 stage 全部文件(check_split_coverage 把关),
+    路径互斥且顺序即解压顺序(先程序后模型)。单卷体积由 --max-part-gb 把关(默认
+    4 GB,十进制),当前布局的实测最大卷是 layerdiff 模型卷。'''
+    repos = NF4_REPOS if model_set == 'nf4' else BF16_REPOS
+    return (
+        ('part1-runtime', '程序与运行环境(源码 + .venv 除 CUDA 供应商 DLL + 独立 CPython,不含模型)',
+         lambda rel: not rel.startswith('models/') and not _is_torch_cuda_dll(rel)),
+        ('part2-torch-cuda-libs', 'CUDA 供应商运行时 DLL(torch/lib 下 cuBLAS/cuDNN 等)',
+         _is_torch_cuda_dll),
+        ('part3-layerdiff-model', f'模型卷 1/2:{repos[0]}',
+         lambda rel, r=repos[0]: rel.startswith(f'models/SeeThrough/{r}/')),
+        ('part4-marigold-model', f'模型卷 2/2:{repos[1]}',
+         lambda rel, r=repos[1]: rel.startswith(f'models/SeeThrough/{r}/')),
+    )
+
+
+def check_split_coverage(stage, buckets):
+    '''每个 stage 文件必须恰好落在一个分卷;返回违反规则的相对路径列表。'''
+    bad = []
+    for path in stage.rglob('*'):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(stage).as_posix()
+        if sum(1 for _label, _desc, match in buckets if match(rel)) != 1:
+            bad.append(rel)
+    return bad
+
+
+def write_zip(zip_path, stage, top, rel_filter=None):
+    with zipfile.ZipFile(zip_path, 'w') as zf:
+        for path in sorted(stage.rglob('*')):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(stage).as_posix()
+            if rel_filter is not None and not rel_filter(rel):
+                continue
+            compress = (zipfile.ZIP_STORED if path.suffix.lower() in STORED_SUFFIXES
+                        else zipfile.ZIP_DEFLATED)
+            zf.write(path, (Path(top) / rel).as_posix(),
+                     compress_type=compress)
+
+
+def write_sha256_sums(sums_path, entries):
+    '''entries: [(zip 路径, sha256)];写标准 sha256sum 格式("哈希  文件名",LF 行尾)。'''
+    lines = [f'{digest}  {zip_path.name}' for zip_path, digest in entries]
+    sums_path.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+
+
+INSTALL_BAT_CONTENT = (
+    '@echo off\r\n'
+    'rem Full-package split installer: verify SHA-256 then extract the 4 parts.\r\n'
+    'rem Keep install_parts.bat / install_parts.ps1 / SHA256SUMS.txt / the 4 part zips\r\n'
+    'rem in the same folder, then double-click this file.\r\n'
+    'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install_parts.ps1" %*\r\n'
+    'pause\r\n'
+)
+
+# PS 5.1 无 BOM 会按 ANSI 读脚本,中文输出会乱码 → 这里必须带 BOM 写出(utf-8-sig)
+INSTALL_PS1_CONTENT = '''# 全量分卷安装脚本(由 tools/build_bundle.py 生成)。
+# 用法:双击 install_parts.bat;或 powershell -NoProfile -ExecutionPolicy Bypass -File install_parts.ps1 [-Cleanup]
+# -Cleanup:解压成功后删除 4 个分卷 zip 与 SHA256SUMS.txt(节省磁盘)。
+param([switch]$Cleanup)
+$ErrorActionPreference = 'Stop'
+$root = $PSScriptRoot
+Set-Location -LiteralPath $root
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+
+$sumsPath = Join-Path $root 'SHA256SUMS.txt'
+if (-not (Test-Path -LiteralPath $sumsPath)) {
+    Write-Host '错误: 缺少 SHA256SUMS.txt(它必须与 4 个分卷 zip 放在同一目录)。'
+    exit 1
+}
+$entries = @()
+foreach ($line in Get-Content -LiteralPath $sumsPath -Encoding UTF8) {
+    if ($line -match '^([0-9a-fA-F]{64})\\s+\\*?(.+?)\\s*$') {
+        $entries += [pscustomobject]@{ Hash = $Matches[1].ToLower(); Name = $Matches[2] }
+    }
+}
+if ($entries.Count -eq 0) {
+    Write-Host '错误: SHA256SUMS.txt 为空或格式不符(每行应为 "SHA256  文件名")。'
+    exit 1
+}
+
+$missing = @($entries | Where-Object { -not (Test-Path -LiteralPath (Join-Path $root $_.Name)) })
+if ($missing.Count -gt 0) {
+    Write-Host '错误: 以下分卷尚未放到本目录,补齐后重跑:'
+    foreach ($m in $missing) { Write-Host ('  ' + $m.Name) }
+    exit 1
+}
+
+Write-Host '第一步: 校验各分卷 SHA-256(大文件约需几十秒)...'
+$bad = @()
+foreach ($e in $entries) {
+    $h = (Get-FileHash -LiteralPath (Join-Path $root $e.Name) -Algorithm SHA256).Hash.ToLower()
+    if ($h -eq $e.Hash) {
+        Write-Host ('  通过: ' + $e.Name)
+    } else {
+        $bad += $e.Name
+        Write-Host ('  不匹配: ' + $e.Name)
+    }
+}
+if ($bad.Count -gt 0) {
+    Write-Host '错误: 以上分卷损坏或下载不完整。只需重新下载/上传这些分卷,其余保留,然后重跑本脚本。'
+    exit 1
+}
+
+$tar = Get-Command tar -ErrorAction SilentlyContinue
+foreach ($e in $entries) {
+    $p = Join-Path $root $e.Name
+    Write-Host ('第二步: 解压 ' + $e.Name + ' ...')
+    if ($tar) {
+        & $tar -xf $p
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host '  tar 失败,改用 Expand-Archive(较慢)...'
+            Expand-Archive -LiteralPath $p -DestinationPath $root -Force
+        }
+    } else {
+        Expand-Archive -LiteralPath $p -DestinationPath $root -Force
+    }
+}
+
+$exe = Join-Path $root 'see-through-fast\\start.bat'
+if (-not (Test-Path -LiteralPath $exe)) {
+    Write-Host '错误: 解压完成,但未找到 see-through-fast\\start.bat。'
+    exit 1
+}
+$sw.Stop()
+if ($Cleanup) {
+    foreach ($e in $entries) { Remove-Item -LiteralPath (Join-Path $root $e.Name) -Force }
+    Remove-Item -LiteralPath $sumsPath -Force
+    Write-Host '已清理分卷 zip 与 SHA256SUMS.txt。'
+}
+Write-Host ''
+Write-Host ('完成! 用时 ' + [int]$sw.Elapsed.TotalSeconds + ' 秒。双击 see-through-fast\\start.bat 启动。')
+'''
+
 
 def find_uv_python312():
     '''自动探测 uv 托管的 CPython 3.12 安装目录:优先 venv 的 pyvenv.cfg home,
@@ -226,17 +391,6 @@ def stage_full(stage, venv_dir, python_dir, models_dir, model_set):
     print(f'全量包内容: .venv + python/ + {len(repos)} 个模型仓库 '
           f'({count} 个文件, {size / 1024 ** 3:.2f} GB)')
     return count, size
-
-
-def write_zip(zip_path, stage, top):
-    with zipfile.ZipFile(zip_path, 'w') as zf:
-        for path in sorted(stage.rglob('*')):
-            if not path.is_file():
-                continue
-            compress = (zipfile.ZIP_STORED if path.suffix.lower() in STORED_SUFFIXES
-                        else zipfile.ZIP_DEFLATED)
-            zf.write(path, (Path(top) / path.relative_to(stage)).as_posix(),
-                     compress_type=compress)
 
 
 def scrub_stage(stage):
@@ -331,6 +485,42 @@ def verify_clean(stage):
     return hits
 
 
+def emit_split(dist, stage, stamp, model_set, top, max_part_bytes):
+    '''把 stage 拆成 4 个独立 zip + SHA256SUMS.txt + 安装脚本;返回 [(zip 路径, sha256)]。
+
+    分卷各自是合法 zip(路径互斥,手动逐个解压到同一目录也可);安装脚本先按
+    SHA256SUMS.txt 校验每个分卷(损坏时只需重传对应分卷),再依次解压。
+    任一卷超过 max_part_bytes 直接中止。'''
+    buckets = split_buckets(model_set)
+    bad = check_split_coverage(stage, buckets)
+    if bad:
+        print('错误: 以下文件不落在任何分卷(或被多个分卷覆盖),请更新 split_buckets:',
+              file=sys.stderr)
+        for rel in bad[:20]:
+            print(f'  {rel}', file=sys.stderr)
+        sys.exit(1)
+    name = f'see-through-fast-full-{stamp}'
+    entries = []
+    for label, desc, match in buckets:
+        zip_path = dist / f'{name}.{label}.zip'
+        print(f'打包 {label}: {desc}')
+        write_zip(zip_path, stage, top, rel_filter=match)
+        size = zip_path.stat().st_size
+        if size > max_part_bytes:
+            print(f'错误: {zip_path.name} 为 {size / 1000 ** 3:.2f} GB,超过单卷上限 '
+                  f'{max_part_bytes / 1000 ** 3:.2f} GB。请调整 split_buckets 分桶规则后重试。',
+                  file=sys.stderr)
+            sys.exit(1)
+        digest = sha256(zip_path)
+        entries.append((zip_path, digest))
+        print(f'  {zip_path.name}  {size / 1024 ** 3:.2f} GiB  SHA-256: {digest}')
+    write_sha256_sums(dist / SUMS_NAME, entries)
+    (dist / INSTALL_BAT_NAME).write_bytes(INSTALL_BAT_CONTENT.encode('ascii'))
+    (dist / INSTALL_PS1_NAME).write_text(INSTALL_PS1_CONTENT, encoding='utf-8-sig',
+                                         newline='\r\n')
+    return entries
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--no-zip', action='store_true', help='只生成 stage 目录')
@@ -344,6 +534,10 @@ def main(argv=None):
                     help='全量包: 模型根目录(默认仓库 models/SeeThrough)')
     ap.add_argument('--model-set', choices=('nf4', 'bf16'), default='nf4',
                     help='全量包: 携带哪一对模型(默认 nf4)')
+    ap.add_argument('--split', action='store_true',
+                    help='全量包: 拆成 4 个独立分卷 zip(附安装脚本与 SHA256SUMS),便于分卷上传')
+    ap.add_argument('--max-part-gb', type=float, default=4.0,
+                    help='--split: 单卷体积上限(十进制 GB,默认 4.0;超过即中止)')
     args = ap.parse_args(argv)
 
     dist = ROOT / 'dist'
@@ -391,8 +585,21 @@ def main(argv=None):
 
     stamp = datetime.now().strftime('%Y%m%d')
     name = 'see-through-fast-full' if args.full else 'see-through-fast-bundle'
-    zip_path = dist / f'{name}-{stamp}.zip'
     top = 'see-through-fast'
+    if args.split:
+        if not args.full:
+            print('错误: --split 仅用于全量包(轻量包本身只有 ~20 MB)。', file=sys.stderr)
+            return 1
+        entries = emit_split(dist, stage, stamp, args.model_set, top,
+                             max_part_bytes=int(args.max_part_gb * 1000 ** 3))
+        print('')
+        print('分卷产物(dist/,这些文件一起上传):')
+        for zip_path, _digest in entries:
+            print(f'  {zip_path.name}  {zip_path.stat().st_size / 1000 ** 3:.2f} GB')
+        print(f'  {SUMS_NAME} / {INSTALL_BAT_NAME} / {INSTALL_PS1_NAME}')
+        print('收件方把全部文件放同一目录,双击 install_parts.bat 自动校验并解压。')
+        return 0
+    zip_path = dist / f'{name}-{stamp}.zip'
     write_zip(zip_path, stage, top)
     size = zip_path.stat().st_size
     unit = 'GB' if size >= 1024 ** 3 else 'MB'
