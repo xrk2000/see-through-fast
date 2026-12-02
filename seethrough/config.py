@@ -16,7 +16,7 @@ SUBMIT_PARAMETER_SCHEMA = {
     'frame_microbatch': {'type': 'boolean', 'description': 'Process LayerDiff UNet frames separately; requires low_vram=true'},
     'vae_on_cpu': {'type': 'boolean', 'description': 'Run LayerDiff VAE encode/decode on CPU in float32 (slower); requires attention=auto'},
     'tblr_split': {'type': 'boolean', 'description': 'Legacy: enables both left/right and hair front/back splits'},
-    'lr_split': {'type': 'boolean', 'description': 'Split arms/eyes/ears into left/right parts'},
+    'lr_split': {'type': 'boolean', 'description': 'Split arms, legs, footwear, eyes, brows and ears into left/right parts'},
     'hair_split': {'type': 'boolean', 'description': 'Split hair into front/back parts (LaMa inpainting)'},
     'no_stage_offload': {'type': 'boolean'},
     'group_offload': {'type': 'boolean'},

@@ -41,7 +41,7 @@
 | `resolution_depth` | `None`（自动：<8 GB 取 512，其余 768） | 深度分辨率，正整数；CLI / Python 的 `-1` 跟随导出画布 |
 | `steps` / `depth_steps` | `30` / `-1` | LayerDiff / 深度步数；正整数，深度 `-1` 使用模型默认值 |
 | `seed` | `42` | 整数随机种子 |
-| `lr_split` | `false` | 左/右拆分（手臂 / 眼睛 / 眉毛 / 耳朵） |
+| `lr_split` | `false` | 左/右拆分（手臂 / 腿 / 鞋 / 眼睛 / 眉毛 / 耳朵。腿和鞋分别按两个清晰分离的轮廓拆分。画面左侧标为 `-r`，右侧标为 `-l`；单腿或轮廓相连时保留原层） |
 | `hair_split` | `false` | 头发前后拆分（LaMa 补全） |
 | `tblr_split` | `false` | 兼容开关：同时开启以上两项拆分，单独生效值为两项与 `tblr_split` 的逻辑或 |
 | `decode_batch` | `1` | 透明 VAE 每批解码帧数，正整数 |

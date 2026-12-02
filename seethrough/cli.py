@@ -35,7 +35,7 @@ def parse_args(argv=None):
     parser.add_argument('--depth_steps', type=int, default=-1, help='depth denoising steps, -1 = model default (4)')
     parser.add_argument('--save_to_psd', action='store_true')
     parser.add_argument('--tblr_split', action='store_true', help='兼容开关: 同时开启左/右拆分与头发前后拆分(等价 --lr_split --hair_split)')
-    parser.add_argument('--lr_split', action='store_true', help='左/右拆分(手臂/眼睛/眉毛/耳朵, 默认关闭)')
+    parser.add_argument('--lr_split', action='store_true', help='左/右拆分(手臂/腿/鞋/眼睛/眉毛/耳朵, 默认关闭)')
     parser.add_argument('--hair_split', action='store_true', help='头发前后拆分(LaMa 补全, 默认关闭)')
     parser.add_argument('--save_intermediates', action='store_true', help='keep intermediate layer/depth PNGs')
     parser.add_argument('--nf4', action=argparse.BooleanOptionalAction, default=None,

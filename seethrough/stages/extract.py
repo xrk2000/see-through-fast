@@ -130,6 +130,39 @@ def tag_lr_split(tag: str, tag2pinfo):
         tag2pinfo.update(part_lr_split(tag, part_info))
 
 
+def split_leg_pair(tag, part):
+    """Split two distinct limbs by screen position and keep loose details with the nearest limb."""
+    _, labels, stats, centers = cv2.connectedComponentsWithStats(part['mask'].astype(np.uint8), connectivity=8)
+    # Label 0 is background, including when it is smaller than a leg.
+    ranked = np.argsort(-stats[1:, cv2.CC_STAT_AREA]) + 1
+    if len(ranked) < 2:
+        return {tag: part}
+    a, b = ranked[:2]
+    area = stats[:, cv2.CC_STAT_AREA]
+    if area[b] < max(8, area[a] * .1) or (len(ranked) > 2 and area[ranked[2]] >= area[b] * .5):
+        return {tag: part}
+    left, right = sorted((a, b), key=lambda i: centers[i, 0])
+    if centers[right, 0] - centers[left, 0] < max(1, min(stats[[a, b], cv2.CC_STAT_WIDTH]) / 2):
+        return {tag: part}
+
+    # The two foreground components seed a nearest-region map. Its disjoint masks also
+    # assign faint edges and detached details, so those pixels are neither lost nor doubled.
+    seeds = ((labels != left) & (labels != right)).astype(np.uint8)
+    _, regions = cv2.distanceTransformWithLabels(seeds, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_CCOMP)
+    screen_left = regions == regions[labels == left][0]
+    img = part['img']
+    x0, y0 = part['xyxy'][:2]
+    pair = {}
+    for side, region in (('r', screen_left), ('l', ~screen_left)):
+        x, y, w, h = cv2.boundingRect((region & (img[..., 3] > 0)).astype(np.uint8))
+        roi = np.s_[y:y+h, x:x+w]
+        crop = img[roi].copy()
+        crop[..., 3] *= region[roi]
+        pair[f'{tag}-{side}'] = {'img': crop, 'depth': np.where(region[roi], part['depth'][roi], 1),
+                                'xyxy': [x0+x, y0+y, x0+x+w, y0+y+h]}
+    return pair
+
+
 def save_part_inmem(tag, part_dict, crop=True):
     '''等价于上游 save_part(save_to_disk=False)'''
     img = part_dict.pop('img')
@@ -202,7 +235,7 @@ def further_extract(layers, depths, depth_meta, fullpage, lr_split=False, hair_s
             tag2pinfo['eyes'] = part_info
 
     if lr_split:
-        _cb(75, '左右拆分(手/眼/眉/耳)')
+        _cb(75, '左右拆分(手/腿/鞋/眼/眉/耳)')
         tag_lr_split('handwear', tag2pinfo)
 
         eyetags_v3 = ['eyewhite', 'irides', 'eyelash', 'eyebrow']
@@ -235,12 +268,16 @@ def further_extract(layers, depths, depth_meta, fullpage, lr_split=False, hair_s
         xyxy = tag2pinfo['mouth']['xyxy']
         tag2pinfo['mouth']['img'][..., :3] = fullpage[xyxy[1]: xyxy[3], xyxy[0]: xyxy[2], :3]
 
-    part_dict_list = []
     _cb(88, '计算部件深度序')
-    for t in list(tag2pinfo.keys()):
-        part_dict = save_part_inmem(t, tag2pinfo[t])
-        tag2pinfo[t] = part_dict
-        part_dict_list.append(part_dict)
+    saved = {}
+    for tag, part in tag2pinfo.items():
+        if lr_split and tag in ('legwear', 'footwear'):
+            for name, limb in split_leg_pair(tag, part).items():
+                # Split limbs already include a tight crop with their soft alpha edges.
+                saved[name] = save_part_inmem(name, limb, crop=(name == tag))
+        else:
+            saved[tag] = save_part_inmem(tag, part)
+    tag2pinfo = saved
 
     # 五官深度序微调(与上游一致;eyel/eyer 仅 v2 合成眼睛路径存在,借鉴节点保证其位于脸前)
     _cb(90, '五官深度微调')
