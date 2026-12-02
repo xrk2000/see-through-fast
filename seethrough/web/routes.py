@@ -90,10 +90,15 @@ def _pkg_available(name):
 
 @bp.get('/')
 def index():
-    rec = _recommendation()
-    hint = (f'已按显存 {rec["vram_gb"]}GB 自动选择推荐配置'
-            f'(推理 {rec["resolution"]} / 导出 {rec["export_size"]}'
-            f'{" / NF4" if rec["nf4"] else " / bf16"}),可手动修改')
+    # 首屏不等 torch:预热线程还没写好 RECOMMENDATION 时先渲染占位,由前端
+    # 拉取 /api/recommend 回填,避免冷启动时首页阻塞数秒。
+    rec = current_app.config.get('RECOMMENDATION')
+    if rec is None:
+        rec, hint = {}, '检测环境中…'
+    else:
+        hint = (f'已按显存 {rec["vram_gb"]}GB 自动选择推荐配置'
+                f'(推理 {rec["resolution"]} / 导出 {rec["export_size"]}'
+                f'{" / NF4" if rec["nf4"] else " / bf16"}),可手动修改')
     image = _default_image()
     initial_image = {'name': image.name, 'url': url_for('web.default_image')} if image else None
     return render_template('index.html', rec=rec, rec_hint=hint, default_image=initial_image,

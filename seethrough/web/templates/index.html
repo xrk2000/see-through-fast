@@ -22,10 +22,10 @@
       <h2>参数</h2>
       <div class="grid">
 <label class="f">推理分辨率(质量)<span class="res-row"><select id="resolution">
-{% for value, text in resolutions %}<option value="{{ value }}"{% if value == rec.resolution %} selected{% endif %}>{{ text }}</option>{% endfor %}
+{% for value, text in resolutions %}<option value="{{ value }}"{% if value == rec.get('resolution') %} selected{% endif %}>{{ text }}</option>{% endfor %}
 </select><span class="res-step"><button type="button" id="res_up" title="上调一档(128,768-2048)">▲</button><button type="button" id="res_down" title="下调一档(128,768-2048)">▼</button></span></span></label>
 <label class="f">导出画布(Live2D)<select id="export_size">
-{% for value, text in exports %}<option value="{{ value }}"{% if value == rec.export_size %} selected{% endif %}>{{ text }}</option>{% endfor %}
+{% for value, text in exports %}<option value="{{ value }}"{% if value == rec.get('export_size') %} selected{% endif %}>{{ text }}</option>{% endfor %}
 </select></label>
 <label class="f">深度分辨率<select id="resolution_depth">
 {% for value, text in depths %}<option value="{{ value }}"{% if value == 768 %} selected{% endif %}>{{ text }}</option>{% endfor %}
@@ -47,7 +47,7 @@
         <label class="f">省显存分块大小（0 关闭）<input type="number" id="activation_chunk_size" value="1024" min="0" step="1"></label>
         <label class="f">显存预算 GiB（留空自动，0 不限）<input type="number" id="vram_limit_gb" min="0" step="any" placeholder="自动"></label>
         <label class="chk"><input type="checkbox" id="vram_trace"> 记录详细显存诊断（可能稍慢）</label>
-        <label class="chk"><input type="checkbox" id="nf4"{% if rec.nf4 %} checked{% endif %}> NF4 量化(低显存)</label>
+        <label class="chk"><input type="checkbox" id="nf4"{% if rec.get('nf4') %} checked{% endif %}> NF4 量化(低显存)</label>
         <label class="chk"><input type="checkbox" id="low_vram"> 图层低显存模式（降低中间计算显存）</label>
         <label class="chk"><input type="checkbox" id="frame_microbatch"> 逐帧运算（配合低显存模式，输出可能有细微变化）</label>
         <label class="chk"><input type="checkbox" id="vae_on_cpu"> 图层图像编解码改用 CPU（更省显存，较慢；注意力需 auto）</label>

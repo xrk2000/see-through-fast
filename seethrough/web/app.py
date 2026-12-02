@@ -60,6 +60,25 @@ def _open_browser(url):
     logging.getLogger('seethrough.web').warning('Please open the WebUI manually: %s', url)
 
 
+def _warm_runtime(app):
+    '''Pre-import torch and cache the GPU recommendation in the background.
+
+    The index route and /api/env otherwise pay the first torch import plus CUDA
+    probe synchronously, so the browser shows a blank page for several seconds
+    on cold starts. Failures here are non-fatal: the request path recomputes.
+    '''
+    import logging
+    try:
+        import torch  # noqa: F401
+        from seethrough.runtime.hardware import nf4_supported, recommend_config
+        rec = dict(recommend_config())
+        if rec.get('nf4') and not nf4_supported():
+            rec['nf4'] = False
+        app.config['RECOMMENDATION'] = rec
+    except Exception:
+        logging.getLogger('seethrough.web').debug('runtime warm-up skipped', exc_info=True)
+
+
 def main(argv=None, application=None):
     from seethrough.runtime.bootstrap import configure_allocator
     configure_allocator()
@@ -76,6 +95,9 @@ def main(argv=None, application=None):
     app = application if application is not None else create_app()
     manager = app.extensions['seethrough_jobs']
     manager.start()
+    if not app.config.get('TESTING'):
+        from threading import Thread
+        Thread(target=_warm_runtime, args=(app,), daemon=True).start()
     try:
         if args.open_browser:
             from threading import Thread

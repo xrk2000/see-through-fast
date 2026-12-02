@@ -127,7 +127,7 @@ WebUI 用于本地工作流，当前没有内置身份认证。默认保留回�
 | [maid_whale_girl.png](examples/maid_whale_girl.png) | 女仆装鲸鱼娘全身像，长发丝、头饰、围裙与尾巴遮挡关系复杂（1152×2048） |
 | [test_image.png](examples/test_image.png)、[test_image1.png](examples/test_image1.png) 至 [test_image4.png](examples/test_image4.png) | 上游 See-through 项目的标准示例输入（928×1232） |
 
-示例图片协议：鲸鱼娘形象基于上善无形原创角色二创（源 [b23.tv/3dNz55h](https://b23.tv/3dNz55h)），依 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 非商业使用，二创同协议授权；其余示例图来自上游 [See-through](https://github.com/shitagaki-lab/see-through) 仓库，按其仓库条款使用。
+示例图片协议：鲸鱼娘形象基于上善无形原创角色二创（源 [b23.tv/3dNz55h](https://b23.tv/3dNz55h)），依 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 非商业使用，二创同协议授权；其余示例图来自上游 [See-through](https://github.com/shitagaki-lab/see-through) 仓库，按其仓库条款使用。WebUI 输入卡的缩略图（`seethrough/web/static/examples_thumbs/`）派生自同一批图片，授权相同。
 
 ## 来源与致谢
 

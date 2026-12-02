@@ -85,7 +85,7 @@ Web 使用一个队列和工作线程串行执行任务，模型在任务运行�
 | GET | `/` | Web 页面 |
 | GET | `/api/default-image` | 运营者配置的图片；未配置或文件无效为 404 |
 | GET | `/examples/<name>` | 仓库 `examples/` 官方示例图；不存在或越界为 404 |
-| GET | `/api/recommend` | `{vram_gb, nf4, resolution, export_size}` |
+| GET | `/api/recommend` | `{vram_gb, nf4, resolution, export_size, resolution_depth}`；直接返回硬件探测结果，不做 NF4 兼容性修正 |
 | GET | `/api/env` | 环境自检：`{python:{executable,version,venv}, cuda:{available,gpu,torch,error}, model:{dir,origin,source,repos,nf4_ready,bf16_ready,recommended_nf4}}`；只检查不下载 |
 | POST | `/api/submit` | multipart 上传，成功为 `{"id":"任务ID"}`，状态码 200 |
 | GET | `/api/state` | `{"jobs":[],"worker_broken":false,"worker_error":""}` |
@@ -205,7 +205,7 @@ MCP 的 stdout 是按行 JSON-RPC 协议流，启动时不会输出普通日志�
 | `jobs` | `limit=10`，建议正整数 | `{jobs:[摘要]}`，每个摘要的结果仅含 `name` |
 | `artifacts` | `job_id` | 完成时 `{job_id,artifacts:[...]}`；否则返回状态和说明 |
 
-**`submit` 仅在 `nf4`、`resolution`、`export_size` 三者全部未指定时查询推荐。** 显式指定任意一项，包括 `nf4=false` 或 `export_size=0`，都会关闭此次自动补齐，其余项采用 HTTP 默认值。
+**`submit` 仅在 `nf4`、`resolution`、`export_size`、`resolution_depth` 四项全部未指定时查询推荐。** 显式指定任意一项，包括 `nf4=false` 或 `export_size=0`，都会关闭此次自动补齐，其余项采用 HTTP 默认值。
 
 当前 `wait` 仅对 `running` 持续轮询；遇到 `queued` 会提前退出，随后因空时间戳报工具错误。可靠的调用方应使用 `status` 轮询 `queued` / `running` 直到终态。`timeout_s=0`、`poll_s=0` 会恢复默认值。
 

@@ -585,3 +585,68 @@ def test_browser_opens_only_after_successful_bind(app, monkeypatch, host, browse
         main(argv, application=app)
         assert calls == ['worker start', 'bind', f'http://{browser_host}:9000',
                          'serve', 'server close', 'worker close']
+
+
+def test_warm_runtime_caches_recommendation(app, monkeypatch):
+    from seethrough.runtime import hardware
+    from seethrough.web.app import _warm_runtime
+    monkeypatch.setattr(hardware, 'recommend_config', lambda: {'nf4': True, 'vram_gb': 16, 'resolution': 1280})
+    monkeypatch.setattr(hardware, 'nf4_supported', lambda: False)
+    _warm_runtime(app)
+    assert app.config['RECOMMENDATION']['nf4'] is False
+    assert app.config['RECOMMENDATION']['vram_gb'] == 16
+
+
+def test_main_skips_warmup_under_testing(app, monkeypatch):
+    from seethrough.web.app import main
+    calls = []
+    monkeypatch.setattr('seethrough.web.app._warm_runtime', lambda a: calls.append('warm'))
+    manager = app.extensions['seethrough_jobs']
+    monkeypatch.setattr(manager, 'start', lambda: None)
+    monkeypatch.setattr(manager, 'close', lambda: None)
+    monkeypatch.setattr(app, 'run', lambda **kwargs: None)
+    main([], application=app)
+    assert calls == []   # TESTING 下不起预热线程,请求路径按需计算
+
+
+def test_cold_start_index_renders_placeholder_and_js_backfill(tmp_path):
+    from seethrough.web import create_app
+    app = create_app({'project_root': str(tmp_path), 'runs_dir': tmp_path/'runs'})
+    html = app.test_client().get('/').get_data(as_text=True)
+    assert '检测环境中' in html
+    assert '已按显存' not in html
+    assert '<option value="1536" selected>' not in html
+    assert 'id="nf4" checked' not in html
+    from seethrough.web import app as app_module
+    static = Path(app_module.__file__).parent/'static'/'index.js'
+    assert '/api/recommend' in static.read_text('utf-8')
+
+
+def test_warm_recommendation_short_circuits_index_placeholder(app, monkeypatch):
+    from seethrough.runtime import hardware
+    from seethrough.web.app import _warm_runtime
+    monkeypatch.setattr(hardware, 'recommend_config', lambda: {'nf4': True, 'vram_gb': 16, 'resolution': 1280, 'export_size': 2048})
+    monkeypatch.setattr(hardware, 'nf4_supported', lambda: True)
+    _warm_runtime(app)
+    html = app.test_client().get('/').get_data(as_text=True)
+    assert '<option value="1280" selected>' in html
+    assert 'id="nf4" checked' in html
+    assert '已按显存 16GB' in html
+
+
+def test_example_thumbnails_served_from_static(app):
+    from pathlib import Path
+    static = Path(app.static_folder)
+    thumbs = static/'examples_thumbs'
+    assert thumbs.is_dir() and any(thumbs.glob('*.jpg'))
+    client = app.test_client()
+    for name in ('test_image.jpg', 'maid_whale_girl.jpg'):
+        result = client.get('/static/examples_thumbs/'+name)
+        assert result.status_code == 200 and len(result.data) < 20_000, name
+    assert client.get('/static/examples_thumbs/missing.jpg').status_code == 404
+
+
+def test_index_js_uses_thumbnails_for_examples(app):
+    js = app.test_client().get('/static/index.js').get_data(as_text=True)
+    assert '/static/examples_thumbs/' in js
+    assert "img.src='/examples/'" not in js   # 原图仅在点击时按需加载

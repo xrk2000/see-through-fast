@@ -213,7 +213,7 @@ for(const ex of EXAMPLES){
   const item=document.createElement('button');
   item.type='button';item.className='example';item.title=ex.label;
   const img=document.createElement('img');
-  img.src='/examples/'+ex.file;img.alt=ex.label;img.loading='lazy';
+  img.src='/static/examples_thumbs/'+ex.file.replace('.png','.jpg');img.alt=ex.label;img.loading='lazy';img.width=130;img.height=65;
   const caption=document.createElement('em');caption.textContent=ex.label;
   item.append(img,caption);
   item.onclick=()=>loadExample(ex.file,ex.label);
@@ -368,3 +368,23 @@ importInput.addEventListener('change',async()=>{
     try{await refresh()}catch(error){}
   }
 });
+
+// 首屏不阻塞在 torch 上:推荐值由后端异步回填(用户先改过的项不被覆盖)
+(async function fillRecommendation(){
+  const ids=['resolution','export_size','resolution_depth','nf4'];
+  let touched=false;
+  const mark=()=>touched=true;
+  ids.forEach(id=>document.getElementById(id).addEventListener('change',mark));
+  try{
+    const r=await fetch('/api/recommend');if(!r.ok)return;
+    const rec=await r.json();
+    if(!touched){
+      const set=(id,v)=>{const el=document.getElementById(id);if(el&&v!==undefined&&v!==null)el.value=String(v)};
+      set('resolution',rec.resolution);set('export_size',rec.export_size||2048);
+      if(rec.resolution_depth!==undefined)set('resolution_depth',rec.resolution_depth);
+      const nf4=document.getElementById('nf4');if(nf4)nf4.checked=!!rec.nf4;
+    }
+    const pill=document.getElementById('rec');
+    if(pill)pill.textContent=`已按显存 ${rec.vram_gb}GB 自动选择推荐配置(推理 ${rec.resolution} / 导出 ${rec.export_size}${rec.nf4?' / NF4':' / bf16'}),可手动修改`;
+  }catch(_){}
+})();
