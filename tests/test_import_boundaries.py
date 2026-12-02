@@ -46,6 +46,23 @@ print('imports-ok')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'imports-ok')
 
+    def test_activation_kernel_defaults_before_gpu_import(self):
+        code = '''
+import os, sys
+for key in ('USE_HUB_KERNELS', 'DISABLE_KERNEL_MAPPING'):
+    os.environ.pop(key, None)
+if sys.argv[1] == 'explicit':
+    os.environ.update(USE_HUB_KERNELS='1', DISABLE_KERNEL_MAPPING='0')
+import seethrough.engine
+flags = (os.environ['USE_HUB_KERNELS'], os.environ['DISABLE_KERNEL_MAPPING'])
+assert flags == (('1', '0') if sys.argv[1] == 'explicit' else ('0', '1')), flags
+assert not {'transformers', 'diffusers', 'kernels'} & sys.modules.keys()
+'''
+        for mode in ('default', 'explicit'):
+            with self.subTest(mode=mode):
+                result = fresh_python(['-c', code, mode])
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_tool_help_does_not_need_torch_or_sageattention(self):
         for script in ('tools/benchmark_memory.py', 'tools/sage_ab.py', 'sage_ab.py'):
             with self.subTest(script=script):
