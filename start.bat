@@ -36,21 +36,10 @@ if /i "%~1"=="mcp" goto mcp
 
 echo [start] Python: %PY%
 
-rem ---- driver/torch CUDA gate (Chinese message from the tool; passes without torch) ----
-call :drv_gate
-
-rem ---- dependency check (auto-install; mcp mode needs none) ----
-%PY% -c "import torch, flask, tqdm, PIL, cv2, psd_tools" >nul 2>&1
-if errorlevel 1 (
-    echo [start] deps missing, installing requirements.txt ...
-    %PY% -m pip install -r requirements.txt
-    %PY% -c "import torch, flask, tqdm, PIL, cv2, psd_tools" >nul 2>&1
-    if errorlevel 1 (
-        echo [start] dependency install failed, see pip output above
-        pause
-        exit /b 1
-    )
-)
+rem ---- driver/torch CUDA gate + dependency probe in ONE interpreter spawn
+rem      (--check-deps: exit 3 = deps missing, exit 1 = driver mismatch) ----
+call :gate
+if errorlevel 1 exit /b %errorlevel%
 
 if /i "%~1"=="cli" goto cli
 goto webui
@@ -90,11 +79,30 @@ powershell -NoProfile -Command "$w=$env:STF_WANT;$cfg='.venv\pyvenv.cfg';$t=[IO.
 exit /b 0
 
 rem ============================================================
-rem  :drv_gate  check driver vs installed torch CUDA runtime (read-only;
-rem  passes when torch is not installed yet). Chinese message from the tool.
+rem  :gate  combined pre-start gate in one python spawn:
+rem    exit 3 -> deps missing: install requirements once, re-check
+rem    exit 1 -> driver/torch CUDA mismatch (Chinese tool message)
+rem    exit 0 -> pass. MCP mode also passes (needs no deps).
 rem ============================================================
-:drv_gate
-%PY% tools\cuda_detect.py --check
+:gate
+if /i "%~1"=="mcp" exit /b 0
+%PY% tools\cuda_detect.py --check --check-deps
+if errorlevel 3 goto deps_missing
+if errorlevel 1 (
+    echo [start] driver/torch CUDA mismatch, fix per the message above.
+    pause
+    exit /b 1
+)
+exit /b 0
+:deps_missing
+echo [start] deps missing, installing requirements.txt ...
+%PY% -m pip install -r requirements.txt
+%PY% tools\cuda_detect.py --check --check-deps
+if errorlevel 3 (
+    echo [start] dependency install failed, see pip output above
+    pause
+    exit /b 1
+)
 if errorlevel 1 (
     echo [start] driver/torch CUDA mismatch, fix per the message above.
     pause

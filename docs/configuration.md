@@ -109,7 +109,7 @@ models/SeeThrough/
 | BF16 | [LayerDiff](https://huggingface.co/layerdifforg/seethroughv0.0.2_layerdiff3d) | [Marigold](https://huggingface.co/24yearsold/seethroughv0.0.1_marigold) |
 | NF4 | [LayerDiff NF4](https://huggingface.co/24yearsold/seethroughv0.0.2_layerdiff3d_nf4) | [Marigold NF4](https://huggingface.co/24yearsold/seethroughv0.0.1_marigold_nf4) |
 
-每个目录应保留完整 Diffusers 仓库布局，不能只放一个权重文件。已有模型可通过 `SEETHROUGH_MODEL_DIR` 直接复用。LaMa 补全在首次实际调用时使用 torch hub 下载并缓存 [AnimeMangaInpainting 权重](https://huggingface.co/dreMaz/AnimeMangaInpainting)（约 195 MB）；它不存放在上述两个管线仓库中。懒下载与 [一键下载脚本](../tools/download_models.py) 都支持 `SEETHROUGH_LAMA_URL` 覆盖下载地址（脚本默认走 hf-mirror 镜像并预取到 torch hub 缓存，国内无需额外配置）。
+每个目录应保留完整 Diffusers 仓库布局，不能只放一个权重文件。已有模型可通过 `SEETHROUGH_MODEL_DIR` 直接复用。LaMa 补全在首次实际调用时下载并写入 torch hub 缓存，使用 [AnimeMangaInpainting 权重](https://huggingface.co/dreMaz/AnimeMangaInpainting)（约 195 MB）；它不存放在上述两个管线仓库中。懒下载与 [一键下载脚本](../tools/download_models.py) 都支持 `SEETHROUGH_LAMA_URL` 覆盖下载地址（默认从 ModelScope 下载，失败后尝试 hf-mirror，两个入口都校验同一 SHA-256）。
 
 ### 一键安装脚本
 
@@ -142,7 +142,7 @@ WebUI 头部自检条展示 Python 解释器（版本/是否 venv）、CUDA（�
 | `SEETHROUGH_MODEL_DIR` | 模型根目录；HTTP / MCP 任务使用 Web 服务进程的环境 |
 | `SEETHROUGH_MODEL_SOURCE` | 下载源；默认 `auto` |
 | `HF_ENDPOINT` | Hugging Face 下载客户端端点，可指定镜像 |
-| `SEETHROUGH_LAMA_URL` | LaMa 权重下载地址覆盖；懒下载与 `tools/download_models.py` 生效（脚本默认 hf-mirror 镜像） |
+| `SEETHROUGH_LAMA_URL` | LaMa 权重下载地址覆盖；懒下载与 `tools/download_models.py` 生效（默认 ModelScope，备用 hf-mirror） |
 | `SEETHROUGH_WEBUI` | MCP 目标地址；默认 `http://127.0.0.1:8765` |
 | `SEETHROUGH_MCP_AUTOSTART` | MCP 自动启动；默认开启，仅 `0`、`false`、`False` 关闭 |
 | `SEETHROUGH_PYTHON` | 仅 Windows 启动脚本选择 Python 使用，见下文 |

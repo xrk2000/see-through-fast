@@ -1,3 +1,7 @@
+import hashlib
+import io
+import ssl
+import urllib.error
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,12 +20,12 @@ def test_set_definitions():
 
 
 def test_lama_url_env_override(monkeypatch):
-    from tools import download_models as dm
+    from seethrough import lama_weights as dm
     monkeypatch.setenv(dm.LAMA_URL_ENV, 'https://example.org/custom.ckpt')
     assert dm.lama_url() == 'https://example.org/custom.ckpt'
     monkeypatch.delenv(dm.LAMA_URL_ENV)
     assert dm.lama_url().endswith('lama_large_512px.ckpt')
-    assert 'hf-mirror' in dm.lama_url()
+    assert dm.lama_url().startswith('https://modelscope.cn/')
 
 
 def test_lama_target_is_torch_hub_cache():
@@ -35,6 +39,7 @@ def test_lama_target_is_torch_hub_cache():
 def test_plan_skips_existing_repos_and_lama(tmp_path, monkeypatch):
     from tools import download_models as dm
     monkeypatch.setattr(dm, 'lama_target', lambda: tmp_path / 'lama.ckpt')
+    monkeypatch.setattr('seethrough.lama_weights.LAMA_SHA256', hashlib.sha256(b'x').hexdigest())
     (tmp_path / 'lama.ckpt').write_bytes(b'x')
     model_dir = tmp_path / 'models'
     (model_dir / 'seethroughv0.0.2_layerdiff3d_nf4').mkdir(parents=True)
@@ -106,3 +111,43 @@ def test_main_failure_returns_1(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(dm, 'lama_target', lambda: tmp_path / 'lama.ckpt')
     assert dm.main(['--set', 'nf4', '--no-lama', '--model-dir', str(tmp_path / 'm')]) == 1
     assert '失败' in capsys.readouterr().err
+
+
+def test_lama_ssl_failure_retries_backup_mirror_with_verification(tmp_path, monkeypatch):
+    from seethrough import lama_weights as dm
+    target = tmp_path / dm.LAMA_FILE
+    target.write_bytes(b'truncated')
+    data = b'complete weight'
+    monkeypatch.setattr(dm, 'LAMA_SHA256', hashlib.sha256(data).hexdigest())
+    monkeypatch.delenv(dm.LAMA_URL_ENV, raising=False)
+    calls = []
+    def open_url(url, *, timeout, context):
+        calls.append(url)
+        assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+        if url == dm.LAMA_DEFAULT_URL:
+            raise urllib.error.URLError(ssl.SSLCertVerificationError('missing issuer'))
+        response = io.BytesIO(data)
+        response.headers = {'Content-Length': str(len(data))}
+        return response
+    monkeypatch.setattr(dm.urllib.request, 'urlopen', open_url)
+    assert not dm.valid_lama_file(target)
+    dm.download_lama(target, dm.lama_url())
+    assert calls == [dm.LAMA_DEFAULT_URL, dm.LAMA_FALLBACK_URL]
+    assert dm.valid_lama_file(target)
+
+
+def test_lama_rejects_invalid_download_from_explicit_source(tmp_path, monkeypatch):
+    from seethrough import lama_weights as dm
+    url = 'https://example.org/weight'
+    monkeypatch.setenv(dm.LAMA_URL_ENV, url)
+    calls = []
+    def open_url(source, **kwargs):
+        calls.append(source)
+        response = io.BytesIO(b'error page')
+        response.headers = {}
+        return response
+    monkeypatch.setattr(dm.urllib.request, 'urlopen', open_url)
+    with pytest.raises(ValueError, match='SHA-256'):
+        dm.download_lama(tmp_path / dm.LAMA_FILE, dm.lama_url())
+    assert calls == [url]
+    assert not list(tmp_path.iterdir())

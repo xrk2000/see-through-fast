@@ -2,7 +2,7 @@
 
 仓库 ID 与目录规则复用 seethrough.model_store(与 WebUI/CLI 的自动下载完全一致),
 默认走 ModelScope;LaMa 补全权重(头发前后拆分用)默认一并下载,源可用
-环境变量 SEETHROUGH_LAMA_URL 覆盖(默认 hf-mirror,国内可用)。
+环境变量 SEETHROUGH_LAMA_URL 覆盖(默认 ModelScope，备用 hf-mirror)。
 
 用法:
   python tools/download_models.py --set nf4   只下 NF4 对(约 5.4 GB)
@@ -12,33 +12,19 @@
   选项: --no-lama 跳过 LaMa(默认会下) / --dry-run 只打印计划
 """
 import argparse
-import os
+import ssl
 import sys
-import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from seethrough.lama_weights import LAMA_SHA256, download_lama, lama_target, lama_url, valid_lama_file
 
 REPO_SETS = {
     'nf4': ('seethroughv0.0.2_layerdiff3d_nf4', 'seethroughv0.0.1_marigold_nf4'),
     'bf16': ('seethroughv0.0.2_layerdiff3d', 'seethroughv0.0.1_marigold'),
 }
 REPO_SETS['both'] = REPO_SETS['bf16'] + REPO_SETS['nf4']
-
-# 与 utils/torchcv.py -> annotators.lama_inpainter 的懒下载同一权重;
-# 预取到 torch hub 缓存后,运行时不再联网
-LAMA_FILE = 'lama_large_512px.ckpt'
-LAMA_DEFAULT_URL = 'https://hf-mirror.com/dreMaz/AnimeMangaInpainting/resolve/main/' + LAMA_FILE
-LAMA_URL_ENV = 'SEETHROUGH_LAMA_URL'
-
-
-def lama_url():
-    return os.environ.get(LAMA_URL_ENV) or LAMA_DEFAULT_URL
-
-
-def lama_target():
-    return Path.home() / '.cache' / 'torch' / 'hub' / 'checkpoints' / LAMA_FILE
-
 
 def _repo_dirs(model_dir, names):
     return [Path(model_dir) / n for n in names]
@@ -59,7 +45,7 @@ def plan(model_dir, repo_names, with_lama):
             actions.append(('repo', local, 'ModelScope 下载'))
     if with_lama:
         t = lama_target()
-        if t.is_file() and t.stat().st_size > 0:
+        if valid_lama_file(t):
             actions.append(('skip', t, f'已存在,跳过({t.stat().st_size / 1024 ** 2:.0f} MB)'))
         else:
             actions.append(('lama', t, f'下载 {lama_url()}'))
@@ -79,34 +65,33 @@ def download_repo(name, local_dir, source='modelscope'):
     snapshot_download(repo_id, local_dir=str(local_dir))
 
 
-def download_lama(target, url):
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix('.part')
-    print(f'  下载 LaMa 补全权重 -> {target} ({url})')
-    with urllib.request.urlopen(url, timeout=60) as r, open(tmp, 'wb') as f:
-        total = int(r.headers.get('Content-Length') or 0)
-        done = 0
-        while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk)
-            done += len(chunk)
-            if total:
-                print(f'\r  进度 {done / 1048576:.0f}/{total / 1048576:.0f} MB', end='', flush=True)
-    print()
-    tmp.replace(target)
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--set', required=True, choices=('nf4', 'bf16', 'both', 'lama'))
+    ap.add_argument('preset', nargs='?', choices=('nf4', 'bf16', 'both', 'lama'))
+    ap.add_argument('--set', choices=('nf4', 'bf16', 'both', 'lama'))
     ap.add_argument('--no-lama', action='store_true', help='跳过 LaMa 权重(默认下载)')
     ap.add_argument('--source', default='modelscope', choices=('modelscope', 'hf'),
                     help='Diffusers 仓库下载源(默认 modelscope)')
     ap.add_argument('--model-dir', default=None, help='覆盖模型根目录(默认 models/SeeThrough)')
     ap.add_argument('--dry-run', action='store_true')
     args = ap.parse_args(argv)
+    if args.set and args.preset:
+        ap.error('请只指定一套模型')
+    args.set = args.set or args.preset
+    if not args.set:
+        from seethrough.runtime.hardware import recommend_config
+        try:
+            vram_gb = recommend_config()['vram_gb']
+        except (ImportError, OSError, RuntimeError):
+            vram_gb = 0  # dry-run also works before the CUDA environment is installed
+        default = '2' if vram_gb >= 12 else '1'
+        print('请选择要下载的模型（括号内为下载体积）：\n  1) NF4 对（约 5.4 GB，显存 <12 GB 或优先省显存时推荐）\n'
+              '  2) bf16 对（约 12.8 GB，显存 ≥12 GB 推荐。12 GB 建议开启图层低显存模式）\n'
+              '  3) 两套都下（约 17.8 GB）\n  4) 仅 LaMa（约 195 MB，头发前后拆分）')
+        choice = input(f'输入数字 [默认 {default}]: ').strip() or default
+        args.set = {'1': 'nf4', '2': 'bf16', '3': 'both', '4': 'lama'}.get(choice)
+        if not args.set:
+            ap.error('请输入 1 到 4')
 
     from seethrough.model_store import resolve_model_dir
     model_dir, origin = resolve_model_dir(args.model_dir)
@@ -137,6 +122,10 @@ def main(argv=None):
         except Exception as e:
             ok = False
             print(f'  失败: {path} -> {e}', file=sys.stderr)
+            if isinstance(getattr(e, 'reason', e), ssl.SSLCertVerificationError):
+                print('请检查系统时间及 HTTPS 代理的受信任根证书。', file=sys.stderr)
+                if kind == 'lama':
+                    print(f'也可用浏览器从 {lama_url()} 下载，核对 SHA-256 {LAMA_SHA256} 后放到 {path}。', file=sys.stderr)
     if not ok:
         print('有仓库下载失败:修复网络后重跑即可(已完成的会自动跳过)。', file=sys.stderr)
         return 1

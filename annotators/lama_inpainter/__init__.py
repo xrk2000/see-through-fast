@@ -1,6 +1,6 @@
 
 
-import os
+from pathlib import Path
 
 import torch
 import torch.nn as nn
@@ -10,10 +10,7 @@ import cv2
 
 from .ffc import FFC_BN_ACT
 
-# 权重下载地址;可用环境变量 SEETHROUGH_LAMA_URL 覆盖(如换成 hf-mirror 镜像,
-# 与 tools/download_models.py 的预取保持一致)
-LAMA_CKPT_URL_ENV = 'SEETHROUGH_LAMA_URL'
-LAMA_CKPT_DEFAULT_URL = "https://huggingface.co/dreMaz/AnimeMangaInpainting/resolve/main/lama_large_512px.ckpt"
+from seethrough.lama_weights import LAMA_FILE, download_lama, lama_url, valid_lama_file
 
 def get_activation(kind='tanh'):
     if kind == 'tanh':
@@ -429,7 +426,10 @@ class LamaFourier:
 
 def load_lama_mpe(device, use_mpe=True, large_arch: bool = False) -> LamaFourier:
     model = LamaFourier(build_discriminator=False, use_mpe=use_mpe, large_arch=large_arch)
-    sd = torch.hub.load_state_dict_from_url(os.environ.get(LAMA_CKPT_URL_ENV) or LAMA_CKPT_DEFAULT_URL, map_location = 'cpu')
+    checkpoint = Path(torch.hub.get_dir()) / 'checkpoints' / LAMA_FILE
+    if not valid_lama_file(checkpoint):
+        download_lama(checkpoint, lama_url())
+    sd = torch.load(checkpoint, map_location='cpu', weights_only=True)
     model.generator.load_state_dict(sd['gen_state_dict'])
     if use_mpe:
         model.mpe.load_state_dict(sd['str_state_dict'])

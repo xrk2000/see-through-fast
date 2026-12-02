@@ -12,6 +12,7 @@
   python tools/cuda_detect.py --check    校验当前解释器已装 torch 的 CUDA 版本与驱动是否匹配
   python tools/cuda_detect.py            输出 ASCII JSON(机器可读)
 """
+import importlib
 import json
 import re
 import subprocess
@@ -20,6 +21,9 @@ import sys
 # torch 2.10.0 在三个索引均有 Windows 轮子;torchvision 0.25.0 与之配套
 TORCH = '2.10.0'
 TORCHVISION = '0.25.0'
+
+# start.bat 启动门禁依赖的最小集合(--check-deps 时逐个真实导入,与旧探测语义一致)
+REQUIRED_DEPS = ('torch', 'flask', 'tqdm', 'PIL', 'cv2', 'psd_tools')
 
 
 def run_nvidia_smi():
@@ -88,6 +92,16 @@ def _main_check(smi_line):
     return (0 if ok else 1), f'[cuda-check] {msg}'
 
 
+def _deps_missing(required=REQUIRED_DEPS):
+    '''返回导入失败的依赖名;全部可导入时返回 None。真实导入以捕获损坏安装。'''
+    for name in required:
+        try:
+            importlib.import_module(name)
+        except Exception:
+            return name
+    return None
+
+
 def main(argv):
     quiet = '--quiet' in argv
     summary = '--summary' in argv
@@ -105,6 +119,15 @@ def main(argv):
             print(f'[cuda-detect] 错误: {e!r}', file=sys.stderr)
         return 1
     if check:
+        if '--check-deps' in argv:
+            missing = _deps_missing()
+            if missing is not None:
+                # 退出码 3 = 缺依赖(start.bat 据此安装 requirements 后重检)
+                try:
+                    print(f'[deps] 缺少依赖: {missing}')
+                except UnicodeEncodeError:
+                    print(f'[deps] missing: {missing!r}')
+                return 3
         code, msg = _main_check(line)
         try:
             print(msg)

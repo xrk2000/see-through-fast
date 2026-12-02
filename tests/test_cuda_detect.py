@@ -111,3 +111,25 @@ def test_real_nvidia_smi_on_this_machine():
     major = int(info['driver'].split('.')[0])
     if info['gpu'].startswith('NVIDIA GeForce RTX 5') and major >= 581:
         assert info['index'] == 'cu130'
+
+
+def test_check_deps_reports_first_missing(monkeypatch, capsys):
+    import importlib
+    from tools import cuda_detect
+    real = importlib.import_module
+    def broken(name):
+        if name == 'cv2':
+            raise ImportError('cv2 broken')
+        return real(name)
+    monkeypatch.setattr(importlib, 'import_module', broken)
+    monkeypatch.setattr(cuda_detect, 'run_nvidia_smi', lambda: 'NVIDIA GeForce RTX 5080, 617.42')
+    assert cuda_detect.main(['--check', '--check-deps']) == 3
+    assert 'cv2' in capsys.readouterr().out
+    # 缺依赖时不做驱动检查(安装后再重检);纯 --check 行为不变
+    assert cuda_detect.main(['--check']) == 0
+
+
+def test_check_deps_passes_in_one_spawn(monkeypatch):
+    from tools import cuda_detect
+    monkeypatch.setattr(cuda_detect, 'run_nvidia_smi', lambda: 'NVIDIA GeForce RTX 5080, 617.42')
+    assert cuda_detect.main(['--check', '--check-deps']) == 0
