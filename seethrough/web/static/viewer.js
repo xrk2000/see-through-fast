@@ -9,9 +9,14 @@ const listEl=document.getElementById('list');
 const pickCv=document.createElement('canvas');pickCv.width=1;pickCv.height=1;
 const pctx=pickCv.getContext('2d',{willReadFrequently:true});
 const imgs=[];let sized=false,mode='ovl',sel=null,dimg=null,dshow='raw',curSet='L',dragIt=null,setGen=0;
-const TURBO=[[48,18,59],[70,66,129],[114,117,202],[158,169,236],[126,213,238],[80,232,208],[95,243,164],[148,243,116],[204,240,79],[248,216,45],[249,157,40],[232,84,49],[190,38,57],[158,18,49],[122,4,3]];
-function turbo(t){t=Math.max(0,Math.min(1,t));const n=TURBO.length-1,f=t*n,i=Math.min(n-1,Math.floor(f)),u=f-i,a=TURBO[i],b=TURBO[i+1];
-  return [a[0]+(b[0]-a[0])*u,a[1]+(b[1]-a[1])*u,a[2]+(b[2]-a[2])*u];}
+// Sample OpenCV's Viridis every 17 gray levels and interpolate once for 8-bit depth.
+const viridisStops=[[68,1,84],[72,26,108],[71,47,125],[65,68,135],[57,86,140],[49,104,142],[42,120,142],[35,136,142],
+  [31,152,139],[34,168,132],[53,183,121],[84,197,104],[122,209,81],[165,219,54],[210,226,27],[253,231,37]];
+const viridis=Array.from({length:256},(_,gray)=>{
+  const i=Math.min(Math.floor(gray/17),viridisStops.length-2);
+  const t=(gray-17*i)/17;
+  return viridisStops[i].map((c,k)=>Math.round(c+(viridisStops[i+1][k]-c)*t));
+});
 function zoomF(){return parseFloat(document.getElementById('zoom').value)/100}
 function applyZoom(zz){
   if(zz===undefined)zz=zoomF();
@@ -36,7 +41,7 @@ function redraw(){
     else ctx.drawImage(it.img,0,0,cv.width,cv.height);
     n++;
   }
-  overlaySelection();
+  if(mode==='ovl')overlaySelection();
   document.getElementById('stat').textContent=cv.width+'×'+cv.height+' · 显示 '+n+'/'+(imgs.length-1)+' 层';
 }
 // 右画布仅对照模式显示; 选中部件的框 + mask 叠加在左画布合成图之上
@@ -58,23 +63,13 @@ function maskCanvas(img,r){
   tc.fillRect(0,0,t.width,t.height);
   return t;
 }
-// 在右画布上描出部件的画布区域(x1,y1,x2,y2),便于定位
-function drawBox(){
-  if(mode!=='cmp'||!sel||!sel.xyxy||!cv.width)return;
-  const r=sel.xyxy;
-  dctx.save();
-  dctx.strokeStyle='#f59e0b';
-  dctx.lineWidth=3;
-  dctx.strokeRect(r[0]+1.5,r[1]+1.5,r[2]-r[0]-3,r[3]-r[1]-3);
-  dctx.restore();
-}
 function drawDepth(){
   dctx.clearRect(0,0,dv.width,dv.height);
   const tag=sel&&sel.tag;
   const pt=document.getElementById('ptag');
   if(!tag||!dimg||!dimg.complete||!dimg.naturalWidth){
     pt.textContent=tag?(tag+' · 无深度'):'深度';
-    if(mode==='cmp'&&sel&&sel.xyxy){dv.width=cv.width;dv.height=cv.height;drawBox();applyZoom()}
+    if(mode==='cmp'&&sel&&sel.xyxy){dv.width=cv.width;dv.height=cv.height;applyZoom()}
     return
   }
   pt.textContent=tag+' · 深度';
@@ -89,12 +84,11 @@ function drawDepth(){
     const inv=255/(mx-mn);
     for(let k=0;k<p.length;k+=4){const v=p[k];
       if(dshow==='stretch'){const g=(v-mn)*inv;p[k]=g;p[k+1]=g;p[k+2]=g}
-      else{const c=turbo(v/255);p[k]=c[0];p[k+1]=c[1];p[k+2]=c[2]}}
+      else{const c=viridis[v];p[k]=c[0];p[k+1]=c[1];p[k+2]=c[2]}}
     tc.putImageData(idata,0,0);
   }
   if(mode==='cmp'&&sel&&sel.xyxy){dv.width=cv.width;dv.height=cv.height;dctx.drawImage(tmp,sel.xyxy[0],sel.xyxy[1])}
   else{dv.width=w;dv.height=h;dctx.drawImage(tmp,0,0)}
-  drawBox();
   applyZoom();
 }
 // 左画布合成完成后的选中部件叠加: mask 剪影 + 位置框(与图层同一张画布, 缩放同步)
@@ -135,7 +129,7 @@ function setMode(m){
     // 默认选中左栏顶行: 部件模式顶=最近(数组末位), 图层模式为插入序首项
     const t=(sel&&sel!==imgs[0])?sel:((curSet==='P'&&imgs.length>1)?imgs[imgs.length-1]:(imgs[1]||null));
     if(t)solo(t);
-    setSel(t);   // 含左画布重绘(框 + mask 叠加)
+    setSel(t);
   }else{
     for(let k=1;k<imgs.length;k++)imgs[k].visible=true;
     syncCbs();
@@ -217,12 +211,11 @@ function pickPart(x,y){
   return null;
 }
 cv.addEventListener('click',e=>{
-  if(!sized)return;
+  if(!sized||mode!=='ovl')return;
   const x=Math.round(e.offsetX*cv.width/cv.clientWidth);
   const y=Math.round(e.offsetY*cv.height/cv.clientHeight);
   const it=pickPart(x,y);
   if(it){
-    if(mode==='cmp'&&it!==sel)solo(it);
     setSel(it===sel?null:it);   // 再次点击已选中部件 = 取消选中
     if(it.rowEl)it.rowEl.scrollIntoView({block:'nearest'});
   }else if(sel)setSel(null);

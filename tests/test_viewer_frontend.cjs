@@ -46,17 +46,17 @@ class El{
     return out;
   }
 }
-function makeCanvas(){
+function makeCanvas(pixels=[0,0,0,255]){
   const c=new El('canvas');
   c.width=0;c.height=0;c.clientWidth=100;c.clientHeight=100;
   const k={clears:0,draws:0,rects:[],
     clearRect(){this.clears++},
-    drawImage(){this.draws++},
-    putImageData(){},
+    drawImage(image){this.draws++;this.lastImage=image},
+    putImageData(image){this.painted=image.data},
     fillRect(){},
     save(){},restore(){},
     strokeRect(...a){this.rects.push(a)},
-    getImageData(){return {data:[0,0,0,255]}}};
+    getImageData(){return {data:Uint8ClampedArray.from(pixels)}}};
   c.getContext=()=>k;   // 同一上下文,测试可断言调用记录
   c._ctx=k;
   return c;
@@ -86,7 +86,7 @@ function defaultData(){
     full:{tag:'full',url:'/runs/job1/out/stage1_sample.png'}
   };
 }
-function runViewer({hash='',data=defaultData()}={}){
+function runViewer({hash='',data=defaultData(),pixels}={}){
   const ids={};
   const byId=id=>{
     if(!ids[id]){
@@ -99,7 +99,7 @@ function runViewer({hash='',data=defaultData()}={}){
   const context={
     document:{
       getElementById:byId,
-      createElement:tag=>tag==='canvas'?makeCanvas():new El(tag)
+      createElement:tag=>tag==='canvas'?makeCanvas(pixels):new El(tag)
     },
     location:{pathname:'/viewer/job1/sample',hash},
     Image:MockImage,
@@ -345,4 +345,33 @@ test('compare mode loads depth for both layers and parts',async()=>{
     viewer.ids.hideall.onclick();
     assert.equal(rows(viewer).filter(r=>r.classes.has('sel')).length,0);
   }
+});
+
+test('comparison shows clean parts, sidebar switches depth, overlay restores picking',async()=>{
+  const viewer=runViewer({hash:'#parts'});
+  await viewer.flush();
+  const {mode,cvL,cvR}=viewer.ids;
+  mode.onchange({target:{value:'cmp'}});
+  rows(viewer)[1].onclick();
+  await viewer.flush();
+  cvL.emit('click',{offsetX:10,offsetY:10});
+  assert.equal(viewer.ids.ptag.textContent,'part-far · 深度');
+  assert.ok(cvL._ctx.lastImage instanceof MockImage);
+  assert.equal(cvL._ctx.rects.length,0);
+  assert.equal(cvR._ctx.rects.length,0);
+  mode.onchange({target:{value:'ovl'}});
+  assert.equal(cvL._ctx.lastImage.tagName,'CANVAS');
+  assert.ok(cvL._ctx.rects.length>0);
+});
+
+test('Viridis maps grayscale to purple, teal and yellow and preserves alpha',async()=>{
+  const pixels=[0,0,0,0,128,128,128,127,255,255,255,255];
+  const viewer=runViewer({hash:'#depth',pixels});
+  await viewer.flush();
+  assert.match(html,/<option value="viridis">/);
+  viewer.ids.ddisp.onchange({target:{value:'viridis'}});
+  const preview=viewer.ids.cvR._ctx.lastImage._ctx;
+  assert.deepEqual([...preview.painted],[68,1,84,0,33,144,140,127,253,231,37,255]);
+  viewer.ids.ddisp.onchange({target:{value:'raw'}});
+  assert.equal(viewer.ids.cvR._ctx.lastImage._ctx.painted,undefined);
 });

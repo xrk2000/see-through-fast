@@ -16,7 +16,7 @@
       <select id="ddisp">
         <option value="raw" selected>原始灰度</option>
         <option value="stretch">拉伸</option>
-        <option value="turbo">伪彩</option>
+        <option value="viridis">伪彩（Viridis）</option>
       </select>
     </span>
     <button id="exportpsd" hidden title="按当前左栏顺序(顶=最近)重新导出 PSD">导出调整后 PSD</button>
@@ -35,7 +35,7 @@
   </div>
 </div>
 <footer>
-  <span>部件模式:左栏自上而下 = 图层由近到远(顶=最上层);点击画布选中对应部件,画布上以框 + mask 高亮;拖拽行或 ↑↓ 调整 z 序后可"导出调整后 PSD"或"保存"写回原项目;对照模式左彩色右深度(拉伸/伪彩仅为显示,落盘灰度为原始值)</span>
+  <span>部件模式:左栏自上而下 = 图层由近到远(顶=最上层);叠加模式下点击画布,以边框和剪影标出部件;拖拽行或 ↑↓ 调整 z 序后可"导出调整后 PSD"或"保存"写回原项目;对照模式在左栏选层,左看彩色/右看深度(拉伸/伪彩仅为显示,落盘灰度为原始值)</span>
   <span>缩放 <input type="range" id="zoom" min="25" max="200" value="100"> <span id="zv">100%</span></span>
   <span id="stat"></span>
 </footer>
