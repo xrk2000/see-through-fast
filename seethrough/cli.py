@@ -28,7 +28,7 @@ def parse_args(argv=None):
     parser.add_argument('--depth_dir', type=str, default=None, help='override marigold repo dir')
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--resolution', type=int, default=None, help='layerdiff inference resolution;默认按显存自动(1280/2048)')
-    parser.add_argument('--export_size', type=int, default=None, help='导出 PSD 画布(Live2D:1024/2048);0=同推理分辨率;默认按显存自动')
+    parser.add_argument('--export_size', type=int, default=None, help='导出 PSD 画布(Live2D:1024/2048,支持到 8192;8192 需大内存);0=同推理分辨率;默认按显存自动')
     parser.add_argument('--resolution_depth', type=int, default=None,
                         help='depth model resolution;默认按显存自动(≥8GB 取 768,<8GB 取 512),-1 对齐画布')
     parser.add_argument('--steps', type=int, default=30, help='layerdiff denoising steps')

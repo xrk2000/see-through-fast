@@ -1,6 +1,7 @@
 import os
 import os.path as osp
 import logging
+import cv2
 import numpy as np
 from PIL import Image
 from utils.cv import smart_resize
@@ -35,18 +36,28 @@ def save_intermediates(out_dir, layers, depths, depth_meta, fullpage, blended):
 
 
 def export_resize(layers, fullpage, export_size):
-    '''把推理结果缩放到导出画布(预乘 alpha 缩放,避免透明边缘颜色污染)'''
+    '''把推理结果缩放到导出画布(预乘 alpha 缩放,避免透明边缘颜色污染)。
+
+    放大用 Lanczos4(大倍率下比双线性更锐利、透明边缘更干净),缩小用 Area;
+    只作用于导出路径,推理输入缩放保持默认。'''
     h, w = fullpage.shape[:2]
     if not export_size or export_size <= 0 or (h, w) == (export_size, export_size):
         return layers, fullpage
+    if export_size >= 4096:
+        logger.info(f'[export] 画布 {export_size}: 每层约 {export_size * export_size * 4 / 2**20:.0f} MB,'
+                    f'PSD 体积与导出耗时明显增加,建议预留充足内存(≥32 GB)')
 
     def rs(img):
         a = img[..., 3:].astype(np.float32) / 255.0
         prem = np.concatenate([img[..., :3].astype(np.float32) * a, a], axis=2)
-        prem = smart_resize(prem, (export_size, export_size))
+        prem = smart_resize(prem, (export_size, export_size),
+                            upscale_interpolation=cv2.INTER_LANCZOS4,
+                            downscale_interpolation=cv2.INTER_AREA)
         a2 = prem[..., 3:]
         rgb = prem[..., :3] / np.clip(a2, 1e-6, None)
-        return np.concatenate([rgb.clip(0, 255), a2 * 255.0], axis=2).astype(np.uint8)
+        # Lanczos 振铃会让预乘 alpha 越过 [0,1](实测硬边缘下冲到 -0.098),
+        # 不 clip 直接转 uint8 会回绕(负值变 232 级别的伪透明/伪不透明)
+        return np.concatenate([rgb.clip(0, 255), (a2 * 255.0).clip(0, 255)], axis=2).astype(np.uint8)
 
     layers = {tag: rs(img) for tag, img in layers.items()}
     fullpage = rs(fullpage)

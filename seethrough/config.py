@@ -196,7 +196,7 @@ def normalize_web_config(form):
         raise ValueError('显存预算必须为非负有限数（留空自动，0 不限）')
     cfg = {
         'resolution': _round_int(form.get('resolution', 2048), 2048, 256, 4096, 64),
-        'export_size': _round_int(form.get('export_size', 2048), 2048, 0, 4096, 64),
+        'export_size': _round_int(form.get('export_size', 2048), 2048, 0, 8192, 64),
         'resolution_depth': _round_int(form.get('resolution_depth', 768), 768, 256, 4096, 64),
         'steps': _round_int(form.get('steps', 30), 30, 1, 200),
         'depth_steps': _round_int(form.get('depth_steps', -1), -1, -1, 100),

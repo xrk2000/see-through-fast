@@ -36,8 +36,8 @@ def staged_outputs(parent):
                 backup.replace(target)
             raise
 
-# The WebUI generates up to 2048-square canvases. Allow room for larger CLI projects.
-MAX_CANVAS_PIXELS = 4096 ** 2
+# Exports now reach 8192; PSD itself caps at 30000.
+MAX_CANVAS_PIXELS = 8192 ** 2
 MAX_LAYER_PIXELS = 256 * 1024 ** 2
 MAX_PARTS = 256
 MAX_JSON_BYTES = 2 * 1024 ** 2

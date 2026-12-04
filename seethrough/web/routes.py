@@ -104,7 +104,8 @@ def index():
     return render_template('index.html', rec=rec, rec_hint=hint, default_image=initial_image,
                            resolutions=[(768, '768(快速)'), (1024, '1024'), (1280, '1280(预览)'),
                                         (1536, '1536'), (2048, '2048(最高)')],
-                           exports=[(2048, '2048'), (1024, '1024'), (0, '同推理分辨率')],
+                           exports=[(2048, '2048'), (4096, '4096'), (8192, '8192(超大,需大内存)'),
+                                    (1024, '1024'), (0, '同推理分辨率')],
                            depths=[(768, '768(默认)'), (512, '512'), (1024, '1024'), (-1, '跟随画布')],
                            sage_state='已装' if _pkg_available('sageattention') else '未装→回退 auto',
                            flash_state='已装' if _pkg_available('flash_attn') else '未装→回退 auto')
