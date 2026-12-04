@@ -43,6 +43,7 @@
 | `seed` | `42` | 整数随机种子 |
 | `lr_split` | `false` | 左/右拆分（手臂 / 腿 / 鞋 / 眼睛 / 眉毛 / 耳朵。腿和鞋分别按两个清晰分离的轮廓拆分。画面左侧标为 `-r`，右侧标为 `-l`；单腿或轮廓相连时保留原层） |
 | `hair_split` | `false` | 头发前后拆分（LaMa 补全） |
+| `upscaler` | `false` | Real-CUGAN 保守档 4x 导出超分（默认关闭；权重需另行下载，见下文模型目录一节。开启后主导出路径使用 SR 结果，Lanczos4 版本另存为查看器「SR 对比」参照；权重缺失时任务报错并给出下载指引） |
 | `tblr_split` | `false` | 兼容开关：同时开启以上两项拆分，单独生效值为两项与 `tblr_split` 的逻辑或 |
 | `decode_batch` | `1` | 透明 VAE 每批解码帧数，正整数 |
 | `attention` | `auto` | `auto`、`sdpa_flash`、`sdpa_cudnn`、`sage`、`flash` |
@@ -84,7 +85,7 @@ HTTP 使用 multipart 表单；布尔值只有字符串 `1` 表示真，省略�
 
 前七个数值字段先执行 `int(float(value))`，无法解析时采用各自默认值。低显存冲突同样在提交时返回 400。HTTP 的 `resolution_depth=-1` 不具备 CLI 的“跟随画布”语义，即使页面选项提供了该值。
 
-HTTP / MCP 可提交的布尔字段为：`nf4`、`low_vram`、`frame_microbatch`、`vae_on_cpu`、`lr_split`、`hair_split`、`tblr_split`、`no_stage_offload`、`group_offload`、`compile`、`vram_trace`。它们不提供 `decode_batch`、模型目录 / 来源、保存开关或进度条参数；Web 解码批次固定为 1。未识别的 HTTP 字段不参与配置。
+HTTP / MCP 可提交的布尔字段为：`nf4`、`low_vram`、`frame_microbatch`、`vae_on_cpu`、`lr_split`、`hair_split`、`upscaler`、`tblr_split`、`no_stage_offload`、`group_offload`、`compile`、`vram_trace`。它们不提供 `decode_batch`、模型目录 / 来源、保存开关或进度条参数；Web 解码批次固定为 1。未识别的 HTTP 字段不参与配置。
 
 首页推理分辨率下拉提供常用档位（768 / 1024 / 1280 / 1536 / 2048），右侧 ▲▼ 按钮在 768–2048 之间按 128 步进微调（非常用值在选项中显示为“自定义”），提交后按同一归一化处理；CLI 接受任意正整数分辨率。
 
@@ -111,6 +112,8 @@ models/SeeThrough/
 
 每个目录应保留完整 Diffusers 仓库布局，不能只放一个权重文件。已有模型可通过 `SEETHROUGH_MODEL_DIR` 直接复用。LaMa 补全在首次实际调用时下载并写入 torch hub 缓存，使用 [AnimeMangaInpainting 权重](https://huggingface.co/dreMaz/AnimeMangaInpainting)（约 195 MB）；它不存放在上述两个管线仓库中。懒下载与 [一键下载脚本](../tools/download_models.py) 都支持 `SEETHROUGH_LAMA_URL` 覆盖下载地址（默认从 ModelScope 下载，失败后尝试 hf-mirror，两个入口都校验同一 SHA-256）。
 
+可选的 Real-CUGAN 导出超分权重（`upscaler` 开关，约 6 MB）放在模型根目录的 `realcugan/up4x-latest-conservative.pth`，用 `download_models.bat` 选项 5 或 `python tools/download_models.py --set sr` 下载（默认 ModelScope 官方镜像，备用 hf-mirror / huggingface.co，下载与加载都校验 SHA-256；`SEETHROUGH_CUGAN_URL` 可覆盖地址）。权重版权归 bilibili（aiLAB），官方仓库未附明确开源许可，仅限个人使用，本仓库不分发；超分代码架构 vendored 自 chaiNNer spandrel（MIT）。开启超分会对 before（Lanczos4）部件集额外跑一遍深度 + 拆分（约 +20s、+2 GB 内存峰值），供查看器「SR 对比」模式使用；PSD 只含超分结果。
+
 ### 一键安装脚本
 
 [install_env.bat](../install_env.bat) 与 [download_models.bat](../download_models.bat) 配合 [build_bundle.py](../tools/build_bundle.py) 生成的一键包使用（README 有总览）。环境安装脚本按 `nvidia-smi` 的 GPU 型号与驱动版本选择 PyTorch wheel 索引：
@@ -124,7 +127,7 @@ models/SeeThrough/
 | 其他 NVIDIA 卡 | 按驱动分档 | 警告"未验证"后按 ≥572 分 `cu128`/`cu126` |
 | 无 NVIDIA 卡 / 驱动 < 560 | — | 报错终止（无 CPU 推理路径） |
 
-决策逻辑在 [tools/cuda_detect.py](../tools/cuda_detect.py)（纯标准库，可单独运行查看结果）；`install_env.bat --cuda 126|128|130` 覆盖自动判断，两个脚本均支持 `--dry-run` 只打印计划。模型下载脚本复用本节的仓库 ID 与目录规则，默认 `modelscope` 源，交互式选择精度（NF4 对 / bf16 对 / 两套 / 仅 LaMa），已存在的仓库自动跳过，可重跑续下。
+决策逻辑在 [tools/cuda_detect.py](../tools/cuda_detect.py)（纯标准库，可单独运行查看结果）；`install_env.bat --cuda 126|128|130` 覆盖自动判断，两个脚本均支持 `--dry-run` 只打印计划。模型下载脚本复用本节的仓库 ID 与目录规则，默认 `modelscope` 源，交互式选择精度（NF4 对 / bf16 对 / 两套 / 仅 LaMa / 仅 Real-CUGAN 超分权重），已存在的仓库自动跳过，可重跑续下。
 
 **全量包（开箱即用，自行构建）**：`build_bundle.py --full` 把 `.venv`（CUDA 12.8 环境）、独立 CPython（包内 `python/`）与 NF4 模型对一并打包（压缩后约 9.9 GiB、解压约 11 GB），解压后直接 `start.bat`。体积原因，该包**不随本仓库分发**，适合 U 盘或局域网拷贝；GitHub 只发布约 20 MB 的轻量包。三点机制：
 
@@ -143,6 +146,7 @@ WebUI 头部自检条展示 Python 解释器（版本/是否 venv）、CUDA（�
 | `SEETHROUGH_MODEL_SOURCE` | 下载源；默认 `auto` |
 | `HF_ENDPOINT` | Hugging Face 下载客户端端点，可指定镜像 |
 | `SEETHROUGH_LAMA_URL` | LaMa 权重下载地址覆盖；懒下载与 `tools/download_models.py` 生效（默认 ModelScope，备用 hf-mirror） |
+| `SEETHROUGH_CUGAN_URL` | Real-CUGAN 超分权重下载地址覆盖（设置后只尝试该地址，不再回退镜像；默认 ModelScope 官方仓库） |
 | `SEETHROUGH_WEBUI` | MCP 目标地址；默认 `http://127.0.0.1:8765` |
 | `SEETHROUGH_MCP_AUTOSTART` | MCP 自动启动；默认开启，仅 `0`、`false`、`False` 关闭 |
 | `SEETHROUGH_PYTHON` | 仅 Windows 启动脚本选择 Python 使用，见下文 |

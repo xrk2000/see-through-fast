@@ -53,7 +53,7 @@ function page(initial={name:'官方示例.png',url:'/api/default-image'},indexed
     'importbtn','import-input','examples-row','clear-sel',
     'resolution','res_up','res_down','export_size','resolution_depth','steps','seed','attention',
     'activation_chunk_size','vram_limit_gb',
-    'nf4','low_vram','vae_on_cpu','frame_microbatch','lr_split','hair_split','no_stage_offload','vram_trace'];
+    'nf4','low_vram','vae_on_cpu','frame_microbatch','lr_split','hair_split','upscaler','no_stage_offload','vram_trace'];
   const elements=Object.fromEntries(ids.map(id=>{const e=new Element();e.id=id;return [id,e]}));
   elements['default-image-data'].textContent=JSON.stringify(initial);
   for(const [id,value] of Object.entries({resolution:'1536',export_size:'2048',resolution_depth:'768',steps:'30',seed:'42',attention:'auto',activation_chunk_size:'1024'}))elements[id].value=value;
@@ -106,14 +106,16 @@ function page(initial={name:'官方示例.png',url:'/api/default-image'},indexed
     submit:()=>elements.go.onclick()};
 }
 function names(p){return p.elements['input-previews'].children.map(e=>e.children[1].textContent)}
-async function capture(p,expected,expectedFlags={low_vram:false,vae_on_cpu:false,frame_microbatch:false}){
+async function capture(p,expected,expectedFlags={}){
   const {form,request}=p.submissions.at(-1);
   const files=form.getAll('files');
   assert.deepEqual(files.map(f=>f.name),expected.map(f=>f.name));
   for(let i=0;i<files.length;i++)assert.equal(await files[i].text(),expected[i].bytes);
   assert.equal(form.get('resolution'),'1536');
-  for(const [name,enabled] of Object.entries(expectedFlags))assert.equal(form.get(name),enabled?'1':'0');
-  multipart.push({contentType:request.headers.get('content-type'),body:Buffer.from(await request.arrayBuffer()).toString('base64'),expected,expectedFlags});
+  // 记忆开关缺省为关:聚合契约(test_web_default_image)要求每条 capture 都带这三个标志
+  const flags={low_vram:false,vae_on_cpu:false,frame_microbatch:false,...expectedFlags};
+  for(const [name,enabled] of Object.entries(flags))assert.equal(form.get(name),enabled?'1':'0');
+  multipart.push({contentType:request.headers.get('content-type'),body:Buffer.from(await request.arrayBuffer()).toString('base64'),expected,expectedFlags:flags});
 }
 
 test('downloaded default File is previewed and sent as real multipart; success retains it',async()=>{
@@ -148,6 +150,16 @@ for(const [lr_split,hair_split] of [[true,false],[false,true],[true,true]]){
       {lr_split,hair_split,low_vram:false,vae_on_cpu:false,frame_microbatch:false});
   });
 }
+
+test('upscaler checkbox reaches multipart as 1 and defaults to 0',async()=>{
+  const p=page(null);await settle();p.pick([new File(['sr'],'sr.png')]);
+  p.elements.upscaler.checked=true;
+  await p.submit();
+  await capture(p,[{name:'sr.png',bytes:'sr'}],{upscaler:true});
+  const p2=page(null);await settle();p2.pick([new File(['sr2'],'sr2.png')]);
+  await p2.submit();
+  await capture(p2,[{name:'sr2.png',bytes:'sr2'}],{upscaler:false});
+});
 
 test('resolution stepper moves in 128 steps within 768-2048 and submits the value',async()=>{
   const p=page(null);await settle();

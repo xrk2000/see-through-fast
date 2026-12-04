@@ -25,7 +25,7 @@
 | 步骤 | 脚本 | 作用 |
 |---|---|---|
 | 1 | [install_env.bat](install_env.bat) | 用内置 uv 创建 `.venv`，按显卡/驱动自动选择 CUDA 轮子（40 系 cu126/128、50 系 cu128/130），装 torch + 全部依赖并自检 |
-| 2 | [download_models.bat](download_models.bat) | 交互式选择模型精度（NF4 5.4 GB / bf16 12.8 GB / 都下 17.8 GB），ModelScope 下载，默认附带 LaMa 权重 |
+| 2 | [download_models.bat](download_models.bat) | 交互式选择模型精度（NF4 5.4 GB / bf16 12.8 GB / 都下 17.8 GB），ModelScope 下载，默认附带 LaMa 权重；选项 5 可补下可选的 Real-CUGAN 超分权重（约 6 MB） |
 | 3 | [start.bat](start.bat) | 启动 WebUI（自动打开浏览器） |
 
 两个安装脚本都支持 `--dry-run` 只打印计划；`install_env.bat --cuda 126|128|130` 可手动指定 CUDA 版本。完整指引见包内 [快速开始.md](快速开始.md)。
@@ -133,6 +133,7 @@ WebUI 用于本地工作流，当前没有内置身份认证。默认保留回�
 
 - [See-through](https://github.com/shitagaki-lab/see-through)：模型与基础方法。
 - [ComfyUI-See-through](https://github.com/jtydhr88/ComfyUI-See-through)：参考的集成与推理优化实现。
+- [Real-CUGAN](https://github.com/bilibili/ailab/tree/main/Real-CUGAN)（bilibili aiLAB）：可选导出超分的模型架构与权重；架构代码改编自 chaiNNer [spandrel](https://github.com/chaiNNer-org/spandrel)（MIT）。权重不在本仓库分发，使用条件见 `seethrough/sr_weights.py`。
 
 ## 许可证
 

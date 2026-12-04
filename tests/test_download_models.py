@@ -136,6 +136,65 @@ def test_lama_ssl_failure_retries_backup_mirror_with_verification(tmp_path, monk
     assert dm.valid_lama_file(target)
 
 
+def test_cugan_url_env_override_and_default_source(monkeypatch):
+    from seethrough import sr_weights as sw
+    monkeypatch.setenv(sw.CUGAN_URL_ENV, 'https://example.org/custom.pth')
+    assert sw.cugan_urls() == ['https://example.org/custom.pth']
+    monkeypatch.delenv(sw.CUGAN_URL_ENV)
+    urls = sw.cugan_urls()
+    assert urls[0].startswith('https://modelscope.cn/') and 'up4x-latest-conservative' in urls[0]
+    assert len(urls) == 3 and 'hf-mirror.com' in urls[1]
+
+
+def test_plan_sr_actions(tmp_path, monkeypatch):
+    from tools import download_models as dm
+    # 缺失 -> 下载动作
+    actions = dm.plan(str(tmp_path / 'none'), (), with_lama=False, with_sr=True)
+    assert [a[0] for a in actions] == ['sr']
+    assert actions[0][1].name == dm.cugan_target(str(tmp_path / 'none')).name
+    # 已存在且校验通过 -> skip
+    t = dm.cugan_target(str(tmp_path / 'm'))
+    t.parent.mkdir(parents=True)
+    t.write_bytes(b'x')
+    monkeypatch.setattr(dm, 'valid_cugan_file', lambda p: True)
+    actions = dm.plan(str(tmp_path / 'm'), (), with_lama=False, with_sr=True)
+    assert [a[0] for a in actions] == ['skip']
+    # 默认(with_sr=False)不含 sr
+    assert dm.plan(str(tmp_path / 'm'), (), with_lama=False) == []
+
+
+def test_main_sr_set_only_sr(tmp_path, monkeypatch, capsys):
+    from tools import download_models as dm
+    calls = []
+    monkeypatch.setattr(dm, 'download_cugan', lambda t: calls.append(('sr', t.name)))
+    monkeypatch.setattr(dm, 'valid_cugan_file', lambda p: False)
+    assert dm.main(['--set', 'sr', '--model-dir', str(tmp_path / 'm')]) == 0
+    assert len(calls) == 1 and calls[0][0] == 'sr'
+    assert 'Real-CUGAN' in capsys.readouterr().out
+
+
+def test_cugan_download_chain_falls_back_with_verification(tmp_path, monkeypatch):
+    from seethrough import sr_weights as sw
+    target = tmp_path / sw.CUGAN_FILE
+    data = b'complete weight'
+    monkeypatch.setattr(sw, 'CUGAN_SHA256', hashlib.sha256(data).hexdigest())
+    monkeypatch.delenv(sw.CUGAN_URL_ENV, raising=False)
+    calls = []
+
+    def open_url(url, *, timeout, context):
+        calls.append(url)
+        if url == sw.CUGAN_DEFAULT_URL:
+            raise urllib.error.URLError('mirror down')
+        response = io.BytesIO(data)
+        response.headers = {'Content-Length': str(len(data))}
+        return response
+
+    monkeypatch.setattr(sw.urllib.request, 'urlopen', open_url)
+    sw.download_cugan(target)
+    assert calls == [sw.CUGAN_DEFAULT_URL, sw.CUGAN_FALLBACK_URLS[0]]
+    assert target.read_bytes() == data
+
+
 def test_lama_rejects_invalid_download_from_explicit_source(tmp_path, monkeypatch):
     from seethrough import lama_weights as dm
     url = 'https://example.org/weight'

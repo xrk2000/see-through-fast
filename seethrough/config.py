@@ -18,6 +18,7 @@ SUBMIT_PARAMETER_SCHEMA = {
     'tblr_split': {'type': 'boolean', 'description': 'Legacy: enables both left/right and hair front/back splits'},
     'lr_split': {'type': 'boolean', 'description': 'Split arms, legs, footwear, eyes, brows and ears into left/right parts'},
     'hair_split': {'type': 'boolean', 'description': 'Split hair into front/back parts (LaMa inpainting)'},
+    'upscaler': {'type': 'boolean', 'description': 'Real-CUGAN conservative 4x export upscaling (weights downloaded separately; default off)'},
     'no_stage_offload': {'type': 'boolean'},
     'group_offload': {'type': 'boolean'},
     'group_offload_blocks': {'type': 'integer', 'minimum': 1},
@@ -40,6 +41,7 @@ class InferenceConfig:
     tblr_split: bool = False
     lr_split: bool = False
     hair_split: bool = False
+    upscaler: bool = False
     decode_batch: int = 1
     attention: str = 'auto'
     group_offload: bool = False
@@ -206,7 +208,7 @@ def normalize_web_config(form):
         'activation_chunk_size': chunk, 'vram_limit_gb': budget,
     }
     for name in ('nf4', 'low_vram', 'vae_on_cpu', 'frame_microbatch', 'tblr_split', 'lr_split', 'hair_split',
-                 'no_stage_offload', 'group_offload', 'compile', 'vram_trace'):
+                 'no_stage_offload', 'group_offload', 'compile', 'vram_trace', 'upscaler'):
         cfg[name] = form.get(name) == '1'
     if cfg['attention'] not in ATTENTION_BACKENDS:
         raise ValueError('未知的注意力后端')

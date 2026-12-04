@@ -2,13 +2,14 @@ const DATA=JSON.parse(document.getElementById('viewer-data').textContent);
 const LAYERS=DATA.layers;
 const DEPTHS=DATA.depths;
 const PARTS=DATA.parts;
+const NOSR=DATA.nosr||[];
 const FULL=DATA.full;
 const cv=document.getElementById('cvL'),ctx=cv.getContext('2d');
 const dv=document.getElementById('cvR'),dctx=dv.getContext('2d');
 const listEl=document.getElementById('list');
 const pickCv=document.createElement('canvas');pickCv.width=1;pickCv.height=1;
 const pctx=pickCv.getContext('2d',{willReadFrequently:true});
-const imgs=[];let sized=false,mode='ovl',sel=null,dimg=null,dshow='raw',curSet='L',dragIt=null,setGen=0;
+const imgs=[];let sized=false,mode='ovl',sel=null,dimg=null,srim=null,dshow='raw',curSet='L',dragIt=null,setGen=0;
 // Sample OpenCV's Viridis every 17 gray levels and interpolate once for 8-bit depth.
 const viridisStops=[[68,1,84],[72,26,108],[71,47,125],[65,68,135],[57,86,140],[49,104,142],[42,120,142],[35,136,142],
   [31,152,139],[34,168,132],[53,183,121],[84,197,104],[122,209,81],[165,219,54],[210,226,27],[253,231,37]];
@@ -44,13 +45,13 @@ function redraw(){
   if(mode==='ovl')overlaySelection();
   document.getElementById('stat').textContent=cv.width+'×'+cv.height+' · 显示 '+n+'/'+(imgs.length-1)+' 层';
 }
-// 右画布仅对照模式显示; 选中部件的框 + mask 叠加在左画布合成图之上
-function stageRVisible(){return mode==='cmp'}
+// 右画布仅对照/SR 模式显示; 选中部件的框 + mask 叠加在左画布合成图之上
+function stageRVisible(){return mode==='cmp'||mode==='sr'}
 function updateStageR(){
   const show=stageRVisible();
   document.getElementById('stages').classList.toggle('cmp',show);
   document.getElementById('stageR').hidden=!show;
-  document.getElementById('dwrap').style.display=show?'':'none';
+  document.getElementById('dwrap').style.display=mode==='cmp'?'':'none';
 }
 // 部件 mask(拆分图 alpha 通道)染色成剪影
 function maskCanvas(img,r){
@@ -91,6 +92,22 @@ function drawDepth(){
   else{dv.width=w;dv.height=h;dctx.drawImage(tmp,0,0)}
   applyZoom();
 }
+// SR 对比模式右画布: 选中部件的 before(Lanczos4)版本
+function drawSR(){
+  dctx.clearRect(0,0,dv.width,dv.height);
+  const tag=sel&&sel.tag;
+  const pt=document.getElementById('ptag');
+  if(!tag||!srim||!srim.complete||!srim.naturalWidth){
+    pt.textContent=tag?(tag+' · 无 SR 前版本'):'SR 对比';
+    if(sel&&sel.xyxy){dv.width=cv.width;dv.height=cv.height;applyZoom()}
+    return
+  }
+  pt.textContent=tag+' · SR 前(Lanczos)';
+  dv.width=cv.width;dv.height=cv.height;
+  dctx.drawImage(srim,sel.xyxy[0],sel.xyxy[1]);
+  applyZoom();
+}
+function redrawR(){if(mode==='sr')drawSR();else drawDepth()}
 // 左画布合成完成后的选中部件叠加: mask 剪影 + 位置框(与图层同一张画布, 缩放同步)
 function overlaySelection(){
   if(!sel||!sel.visible||!sel.xyxy)return;
@@ -107,25 +124,34 @@ function overlaySelection(){
 function setSel(it){
   sel=it;
   dimg=null;
+  srim=null;
   for(const o of imgs)if(o.rowEl)o.rowEl.classList.toggle('sel',o===sel);
   if(it&&it.tag!==undefined){
     let durl=it.durl;
     if(!durl){const dm=DEPTHS.find(d=>d.tag===it.tag);if(dm)durl=dm.url}
-    if(durl){
+    if(durl&&mode!=='sr'){   // SR 模式右画布放 before 图,不加载深度
       const image=new Image();
       dimg=image;
       image.onload=()=>{if(dimg===image)drawDepth()};
       image.src=durl;
     }
+    const nm=NOSR.find(d=>d.tag===it.tag);
+    if(nm){
+      const image=new Image();
+      srim=image;
+      image.onload=()=>{if(srim===image)drawSR()};
+      image.src=nm.url;
+    }
   }
   updateStageR();
-  drawDepth();
+  redrawR();
   redraw();   // 左画布叠加/清除 框 + mask
 }
 function syncCbs(){for(const o of imgs)if(o.cb)o.cb.checked=!!o.visible}
 function setMode(m){
   mode=m;
-  if(m==='cmp'){
+  document.getElementById('mode').value=m;
+  if(m==='cmp'||m==='sr'){
     // 默认选中左栏顶行: 部件模式顶=最近(数组末位), 图层模式为插入序首项
     const t=(sel&&sel!==imgs[0])?sel:((curSet==='P'&&imgs.length>1)?imgs[imgs.length-1]:(imgs[1]||null));
     if(t)solo(t);
@@ -289,7 +315,7 @@ function loadSet(which){
         cv.width=W;cv.height=H;sized=true;fitZoom();
       }
       redraw();
-      if(sel&&stageRVisible())drawDepth();   // 对照模式下补画右画布
+      if(sel&&stageRVisible())redrawR();   // 对照/SR 模式下补画右画布
     };
     o.img.src=p.url;imgs.push(o);
   });
@@ -355,4 +381,8 @@ document.getElementById('vset').onchange=e=>loadSet(e.target.value);
 loadSet(location.hash==='#parts'?'P':'L');   // 只加载入口所需集合,避免两套图片竞争画布尺寸
 if(location.hash==='#depth'){
   document.getElementById('mode').value='cmp';setMode('cmp');
+}
+if(location.hash==='#sr'&&NOSR.length){
+  if(curSet!=='P')loadSet('P');   // SR 对比按部件配对,切到部件模式(loadSet 会重置 mode)
+  setMode('sr');
 }

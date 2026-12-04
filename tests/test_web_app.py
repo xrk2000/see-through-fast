@@ -171,6 +171,43 @@ def test_index_page_split_flags_in_main_panel_and_resolution_options(app):
     assert 'RES_STEP=128' in js and 'res_up' in js
 
 
+def test_index_upscaler_checkbox_requires_downloaded_weights(app, monkeypatch):
+    monkeypatch.setattr('seethrough.sr_weights.cugan_available', lambda: False)
+    html = app.test_client().get('/').get_data(as_text=True)
+    main, _ = html.split('<details>', 1)
+    assert 'id="upscaler"' in main
+    assert 'disabled' in main.split('id="upscaler"', 1)[1][:200], '未下载权重时复选框禁用'
+    monkeypatch.setattr('seethrough.sr_weights.cugan_available', lambda: True)
+    html = app.test_client().get('/').get_data(as_text=True)
+    seg = html.split('id="upscaler"', 1)[1][:200]
+    assert 'disabled' not in seg
+    js = app.test_client().get('/static/index.js').get_data(as_text=True)
+    assert "'upscaler'" in js, '提交表单带上超分开关'
+
+
+def test_viewer_nosr_manifest_exposed_for_sr_compare(app):
+    legacy_artifacts(app)
+    folder = app.extensions['seethrough_jobs'].runs_dir/'old-job'/'out'
+    nosr = folder/'stage3_parts_nosr'/'sample'
+    nosr.mkdir(parents=True)
+    (nosr/'manifest.json').write_text(json.dumps([
+        {'i': 0, 'tag': 'back', 'file': '00_back.png', 'median': 1.0, 'xyxy': [0, 0, 2, 2]}]), encoding='utf-8')
+    client = app.test_client()
+    html = client.get('/viewer/old-job/sample').get_data(as_text=True)
+    start = html.index('<script id="viewer-data" type="application/json">')
+    data = json.loads(html[start:].split('>', 1)[1].split('</script>', 1)[0])
+    assert len(data['nosr']) == 1
+    assert data['nosr'][0]['url'].endswith('/stage3_parts_nosr/sample/00_back.png')
+    assert '<option value="sr">' in html
+    # 旧任务(无 nosr 产物): 空列表且不渲染 SR 选项
+    legacy_artifacts(app, 'plain')
+    html2 = client.get('/viewer/old-job/plain').get_data(as_text=True)
+    start = html2.index('<script id="viewer-data" type="application/json">')
+    data2 = json.loads(html2[start:].split('>', 1)[1].split('</script>', 1)[0])
+    assert data2['nosr'] == []
+    assert '<option value="sr">' not in html2
+
+
 def test_viewer_frontend_contract_passes_in_node():
     node = shutil.which('node')
     if not node:

@@ -23,6 +23,7 @@ logger = logging.getLogger('seethrough.engine')
 
 def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_depth, steps,
                       depth_steps, seed, tblr_split=False, lr_split=False, hair_split=False,
+                      upscaler=False,
                        decode_batch=1, attention='auto',
                       group_offload=False, group_offload_blocks=1, compile=False,
                       no_stage_offload=False, low_vram=False, vae_on_cpu=False, frame_microbatch=False, model_dir=None,
@@ -91,7 +92,24 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
     t0 = time.time()
     layers, fullpage = run_layerdiff(pipe_ld, input_img, resolution=resolution,
                                      num_inference_steps=steps, seed=seed, disable_progressbar=disable_progressbar)
-    layers, fullpage = export_resize(layers, fullpage, export_size)
+    # 可选 Real-CUGAN 超分:主路径用 SR 结果,同时保留 Lanczos4 的 before 版本供查看器对比
+    layers_before = fullpage_before = None
+    if upscaler:
+        from .sr_cugan import load_cugan, upscale_rgba_layers
+        from .sr_weights import cugan_target, valid_cugan_file
+        weight = cugan_target(model_dir)
+        if not valid_cugan_file(weight):
+            raise FileNotFoundError(
+                f'Real-CUGAN 超分权重缺失或 SHA-256 校验失败: {weight}\n'
+                f'请先运行 download_models.bat 选择选项 5,或 python tools/download_models.py --set sr')
+        target = export_size or resolution
+        t_sr = time.time()
+        layers_sr, fullpage_sr = upscale_rgba_layers(layers, fullpage, target, load_cugan(weight))
+        layers_before, fullpage_before = export_resize(layers, fullpage, target)
+        layers, fullpage = layers_sr, fullpage_sr
+        logger.info(f'[upscaler] Real-CUGAN 保守 4x, {time.time() - t_sr:.1f}s')
+    else:
+        layers, fullpage = export_resize(layers, fullpage, export_size)
     logger.info(f'[layerdiff] {len(layers)} layers, {time.time() - t0:.1f}s')
     if stage_offload:
         engine.offload('layerdiff')
@@ -116,6 +134,12 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
                                             num_inference_steps=depth_steps, seed=seed,
                                             disable_progressbar=disable_progressbar, return_blend=save_intermediate_images)
     logger.info(f'[marigold] {len(depths)} depth maps, {time.time() - t0:.1f}s')
+    # before 版本的深度要在 marigold 卸载前跑(复用同一 pipe,约 +17s)
+    depths_before = depth_meta_before = None
+    if upscaler:
+        depths_before, depth_meta_before, _ = run_depth(
+            pipe_md, layers_before, fullpage_before, resolution=resolution_depth,
+            num_inference_steps=depth_steps, seed=seed, disable_progressbar=True, return_blend=False)
     if stage_offload:
         engine.offload('marigold')
     yield ('stage2', {'depths': depths, 'depth_meta': depth_meta})
@@ -132,6 +156,18 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
                                 hair_split=hair_split or tblr_split,
                                 progress_cb=progress_cb)
     logger.info(f'[extract] {len(tag2pinfo)} parts, {time.time() - t0:.1f}s')
+    # before(Lanczos4)部件集:供查看器 SR 对比;不写 PSD
+    zparts_nosr = None
+    if upscaler:
+        tag2pinfo_nosr = further_extract(layers_before, depths_before, depth_meta_before, fullpage_before,
+                                         lr_split=lr_split or tblr_split,
+                                         hair_split=hair_split or tblr_split,
+                                         progress_cb=None)
+        zparts_nosr = [{'tag': pd['tag'], 'img': pd['img'], 'xyxy': [int(v) for v in pd['xyxy']],
+                        'median': float(pd['depth_median'])}
+                       for pd in sorted(tag2pinfo_nosr.values(), key=lambda x: x['depth_median'], reverse=True)]
+        del layers_before, fullpage_before, depths_before
+        logger.info(f'[upscaler] before parts, {len(zparts_nosr)}')
 
     # 头发前后拆分件(dump 会剥离 img,先持有引用)
     hair = None
@@ -164,7 +200,7 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
     memory = trace.report()
     logger.info(f'[vram] peak allocated this image: {trace.peak_allocated / 2**30:.2f} GiB')
     yield ('stage3', {'psd': psd_savep, 'parts': len(tag2pinfo), 'total': time.time() - t_all,
-                      'hair': hair, 'zparts': zparts, 'memory': memory})
+                      'hair': hair, 'zparts': zparts, 'memory': memory, 'zparts_nosr': zparts_nosr})
 
 
 

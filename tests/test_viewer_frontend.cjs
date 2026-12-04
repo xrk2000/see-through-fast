@@ -364,6 +364,31 @@ test('comparison shows clean parts, sidebar switches depth, overlay restores pic
   assert.ok(cvL._ctx.rects.length>0);
 });
 
+test('SR compare mode pairs each part with its Lanczos before image',async()=>{
+  const data=defaultData();
+  data.nosr=[
+    {i:0,tag:'part-far',file:'00.png',url:'/runs/job1/out/stage3_parts_nosr/sample/00.png',median:3.0,xyxy:[0,0,20,20]},
+    {i:1,tag:'part-near',file:'01.png',url:'/runs/job1/out/stage3_parts_nosr/sample/01.png',median:0.0,xyxy:[0,0,20,20]}
+  ];
+  const viewer=runViewer({hash:'#sr',data});
+  await viewer.flush();
+  assert.equal(viewer.ids.mode.value,'sr','#sr 入口进入 SR 模式');
+  assert.equal(viewer.ids.stageR.hidden,false,'SR 模式显示右画布');
+  assert.match(viewer.ids.ptag.textContent,/part-near · SR 前/,'默认选中最近部件并标注 SR 前');
+  assert.ok(viewer.ids.cvR._ctx.draws>0,'右画布绘制 before 图');
+  // 切到没有 before 集合的部件: 提示占位,不残留旧图
+  const viewer2=runViewer({hash:'#sr',data:{...data,nosr:data.nosr.slice(1)}});
+  await viewer2.flush();
+  rows(viewer2)[1].onclick();   // part-far: nosr 里没有
+  await viewer2.flush();
+  assert.match(viewer2.ids.ptag.textContent,/part-far · 无 SR 前版本/);
+});
+
+test('SR mode option is rendered server-side only when a before set exists',()=>{
+  assert.match(html,/<option value="sr">/);
+  assert.match(html,/\{% if viewer_data\['nosr'\] %\}/);
+});
+
 test('Viridis maps grayscale to purple, teal and yellow and preserves alpha',async()=>{
   const pixels=[0,0,0,0,128,128,128,127,255,255,255,255];
   const viewer=runViewer({hash:'#depth',pixels});

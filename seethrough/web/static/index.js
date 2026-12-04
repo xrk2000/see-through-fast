@@ -38,6 +38,7 @@ function renderCard(j){
       <div class="nm">${esc(x.name)} <span class="meta">· ${x.layers||0} 图层</span></div>
       <div>${x.psd?`<a class="dl" href="${esc(x.psd)}" download>下载 PSD</a>`:''}
       ${x.viewer?`<a class="dl" href="${esc(x.viewer)}" target="_blank">${esc(x.vlabel||'图层查看器')}</a>`:''}
+      ${x.viewer_sr?`<a class="dl" href="${esc(x.viewer_sr)}" target="_blank">SR 对比</a>`:''}
       ${x.depth?`<a class="dl" href="${esc(x.depth)}" download>深度 PSD</a>`:''}
       ${x.sheet?`<a class="dl" href="${esc(x.sheet)}" target="_blank">图层总览</a>`:''}
       ${x.json?`<a class="dl" href="${esc(x.json)}" download>JSON</a>`:''}</div>
@@ -334,7 +335,7 @@ document.getElementById('go').onclick=async()=>{
   for(const f of fs)fd.append('files',f);
   for(const k of ['resolution','export_size','resolution_depth','steps','seed','attention','activation_chunk_size','vram_limit_gb'])
     fd.append(k,document.getElementById(k).value);
-  for(const k of ['nf4','low_vram','vae_on_cpu','frame_microbatch','lr_split','hair_split','no_stage_offload','vram_trace'])
+  for(const k of ['nf4','low_vram','vae_on_cpu','frame_microbatch','lr_split','hair_split','upscaler','no_stage_offload','vram_trace'])
     fd.append(k,document.getElementById(k).checked?'1':'0');
   try{
     const r=await fetch('/api/submit',{method:'POST',body:fd});

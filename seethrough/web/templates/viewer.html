@@ -11,6 +11,7 @@
     <select id="mode">
       <option value="ovl" selected>叠加模式(图层合成)</option>
       <option value="cmp">对照模式(彩色 / 深度)</option>
+      {% if viewer_data['nosr'] %}<option value="sr">SR 对比(左:SR / 右:Lanczos 前)</option>{% endif %}
     </select>
     <span id="dwrap" style="display:none">深度
       <select id="ddisp">

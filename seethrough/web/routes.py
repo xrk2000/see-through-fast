@@ -101,7 +101,9 @@ def index():
                 f'{" / NF4" if rec["nf4"] else " / bf16"}),可手动修改')
     image = _default_image()
     initial_image = {'name': image.name, 'url': url_for('web.default_image')} if image else None
+    from seethrough import sr_weights
     return render_template('index.html', rec=rec, rec_hint=hint, default_image=initial_image,
+                           upscaler_available=sr_weights.cugan_available(),
                            resolutions=[(768, '768(快速)'), (1024, '1024'), (1280, '1280(预览)'),
                                         (1536, '1536'), (2048, '2048(最高)')],
                            exports=[(2048, '2048'), (4096, '4096'), (8192, '8192(超大,需大内存)'),
@@ -242,6 +244,7 @@ def viewer(jid, srcname):
         'layers': layers,
         'depths': _manifest(jid, srcname, 'stage2_depths') or [],
         'parts': _manifest(jid, srcname, 'stage3_parts') or [],
+        'nosr': _manifest(jid, srcname, 'stage3_parts_nosr') or [],
         'full': {'tag': '整页重建(参考)',
                  'url': url_for('web.runs_file', jid=jid, rel=f'out/stage1_{srcname}.png')},
     }

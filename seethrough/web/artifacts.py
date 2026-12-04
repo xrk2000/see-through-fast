@@ -113,12 +113,13 @@ def stage_preview_hair(job, hair, srcname):
             'preview': f'/runs/{job["id"]}/out/{name}'}
 
 
-def stage_preview_parts(job, zparts, srcname):
+def stage_preview_parts(job, zparts, srcname, subdir='stage3_parts'):
     '''阶段 3 子产物:最终 z 序部件落盘(RGBA + 自身深度)+ manifest + z 序清单
-    仅落盘供部件查看器使用,不单独生成结果条目(z 序清单随盘保留,前端不展示)'''
+    仅落盘供部件查看器使用,不单独生成结果条目(z 序清单随盘保留,前端不展示)
+    subdir='stage3_parts_nosr' 时落盘 SR 对比用的 before(Lanczos4)部件集'''
     if not zparts:
         return None
-    pdir = osp.join(job['dir'], 'out', 'stage3_parts', srcname)
+    pdir = osp.join(job['dir'], 'out', subdir, srcname)
     os.makedirs(pdir, exist_ok=True)
     manifest = []
     zlines = [f'# {srcname} 拆分部件 z 序(自远及近,即 PSD 图层叠放序)',
@@ -135,7 +136,8 @@ def stage_preview_parts(job, zparts, srcname):
         zlines.append(f"{i:02d}  {p['tag']:<14} median={p['median']:.3f}  xyxy={p['xyxy']}")
     with open(osp.join(pdir, 'manifest.json'), 'w', encoding='utf-8') as f:
         json.dump(manifest, f, ensure_ascii=False)
-    ztxt = f'stage3_{srcname}_zorder.txt'
+    ztxt = f'stage3_{srcname}_zorder.txt' if subdir == 'stage3_parts' \
+        else f'stage3_{srcname}_nosr_zorder.txt'
     with open(osp.join(job['dir'], 'out', ztxt), 'w', encoding='utf-8') as f:
         f.write('\n'.join(zlines) + '\n')
     return None
@@ -158,6 +160,8 @@ def build_results(job, outdir, *, psd_names=None):
         if osp.isfile(osp.join(outdir, 'stage3_parts', base, 'manifest.json')):
             r['viewer'] = f'/viewer/{job["id"]}/{base}#parts'
             r['vlabel'] = '部件查看器(z 序)'
+        if osp.isfile(osp.join(outdir, 'stage3_parts_nosr', base, 'manifest.json')):
+            r['viewer_sr'] = f'/viewer/{job["id"]}/{base}#sr'
         psd_path = osp.join(outdir, psd_name)
         try:
             from psd_tools import PSDImage

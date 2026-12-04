@@ -226,6 +226,9 @@ class JobManager:
                             if entry:
                                 results_extra.append(entry)
                             self.artifacts.stage_preview_parts(job, payload.get('zparts') or [], srcname)
+                            if payload.get('zparts_nosr'):
+                                self.artifacts.stage_preview_parts(job, payload['zparts_nosr'], srcname,
+                                                                   subdir='stage3_parts_nosr')
                             results_extra.append({
                                 'name': f'{srcname} · 完成({payload["parts"]} 部件)',
                                 'psd': f'/runs/{job["id"]}/out/{Path(payload["psd"]).name}' if payload['psd'] else None,
