@@ -96,6 +96,8 @@ def stage_tree(stage, root=None):
             continue
         if path.suffix == '.log':
             continue
+        if path.suffix == '.new':  # update.bat.new 等暂存文件不进包
+            continue
         if path.name in DEV_ONLY_FILES:
             continue
         shutil.copy2(path, stage / path.name)

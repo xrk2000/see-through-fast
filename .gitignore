@@ -3,6 +3,7 @@ __pycache__/
 output/
 output_*/
 output_bench/
+/out/
 webui_runs/
 
 # 模型权重(联接或自动下载,均不入库)
