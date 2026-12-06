@@ -1,0 +1,9 @@
+# 可选超分 SeedVR2 运行时依赖(基础 requirements.txt 之外的增量)。
+# 仅在下载了 SeedVR2-3B 权重(download_models.bat 选项 6/7)后才需要:
+#   双击 update_env.bat 安装本文件,或 uv pip install -r requirements-sr.txt。
+# 未安装时 WebUI 的 SeedVR2 选项禁用并提示;CLI/接口选择会得到明确报错。
+# omegaconf/einops/diffusers/safetensors 等已在基础 requirements.txt,不重复。
+rotary_embedding_torch
+psutil
+# flash_attn / sageattention 仍为可选项(Windows 无官方轮子,需自行编译):
+# vendored 层在缺失或分配失败时自动回退原始注意力/SDPA,不装也能正常超分。

@@ -21,6 +21,7 @@ dependencies = [
   "pillow",
   "numpy<2.0",
   "einops",
+  "omegaconf",
   "psd-tools",
   "scikit-learn",
   "tqdm",

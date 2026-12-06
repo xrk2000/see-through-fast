@@ -195,6 +195,29 @@ def test_cugan_download_chain_falls_back_with_verification(tmp_path, monkeypatch
     assert target.read_bytes() == data
 
 
+def test_seedvr2_plan_lists_dit_and_vae(tmp_path, monkeypatch):
+    from tools import download_models as dm
+    actions = dm.plan(str(tmp_path / 'none'), (), with_lama=False, with_seedvr2='fp8')
+    assert [a[0] for a in actions] == ['seedvr2-dit', 'seedvr2-vae']
+    monkeypatch.setattr(dm, 'valid_seedvr2_file', lambda p: True)
+    actions = dm.plan(str(tmp_path / 'm'), (), with_lama=False, with_seedvr2='fp8')
+    assert [a[0] for a in actions] == ['skip', 'skip']
+    # 默认不含 seedvr2
+    assert dm.plan(str(tmp_path / 'm'), (), with_lama=False) == []
+
+
+def test_main_seedvr2_set_downloads_dit_and_vae(tmp_path, monkeypatch, capsys):
+    from tools import download_models as dm
+    calls = []
+    monkeypatch.setattr(dm, 'download_seedvr2',
+                        lambda md, prec, include: calls.append((prec, include)))
+    monkeypatch.setattr(dm, 'valid_seedvr2_file', lambda p: False)
+    assert dm.main(['--set', 'seedvr2', '--model-dir', str(tmp_path / 'm')]) == 0
+    assert calls == [('fp8', ('dit',)), ('fp8', ('vae',))]
+    out = capsys.readouterr().out
+    assert 'SeedVR2-DiT' in out and 'SeedVR2-VAE' in out
+
+
 def test_lama_rejects_invalid_download_from_explicit_source(tmp_path, monkeypatch):
     from seethrough import lama_weights as dm
     url = 'https://example.org/weight'

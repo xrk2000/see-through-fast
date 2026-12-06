@@ -19,6 +19,17 @@ class FakeModel(nn.Module):
         return F.interpolate(x, scale_factor=4, mode='nearest')
 
 
+class ExplodingModel(nn.Module):
+    '''被调用即失败:验证小部件回退路径不经过模型推理。'''
+
+    def __init__(self):
+        super().__init__()
+        self.dummy = nn.Parameter(torch.zeros(1))
+
+    def forward(self, x):
+        raise AssertionError('小部件不应进入模型推理')
+
+
 def test_extend_rgb_under_alpha_keeps_opaque_and_bleeds_transparent():
     rgb = np.zeros((8, 8, 3), np.float32)
     rgb[:, :4, 0] = 1.0  # 左半不透明,红色
@@ -46,6 +57,27 @@ def test_tiled_upscale_matches_whole_image():
                           scale_factor=4, mode='nearest')[0].permute(1, 2, 0).numpy()
     assert tiled.shape == (x.shape[0] * 4, x.shape[1] * 4, 3)
     assert np.allclose(tiled, whole, atol=1e-5)
+
+
+def test_reflect_padding_threshold_20px():
+    '''reflect padding 固定 19px,torch 要求 padding < 输入维度:
+    20×20 是真实架构可运行的最小边长,11×20 直接报错(小部件回退的由来)'''
+    import torch as _t
+    model = sr.UpCunet4x(in_channels=3, out_channels=3)
+    with _t.no_grad():
+        assert model(_t.rand(1, 3, 20, 20)).shape == (1, 3, 80, 80)
+        with pytest.raises(RuntimeError, match='Padding size should be less'):
+            model(_t.rand(1, 3, 11, 20))
+
+
+def test_tiny_part_falls_back_to_lanczos():
+    '''<20px 部件不走模型(否则 reflect padding 崩溃),回退 Lanczos4 4x'''
+    import cv2
+    x = np.random.default_rng(4).random((11, 20, 3)).astype(np.float32)
+    out = sr.tiled_upscale(ExplodingModel(), x)
+    assert out.shape == (44, 80, 3)
+    assert np.allclose(out, cv2.resize(x, (80, 44), interpolation=cv2.INTER_LANCZOS4),
+                       atol=1e-6)
 
 
 def test_upscale_rgba_layers_shapes_alpha_and_transparency():

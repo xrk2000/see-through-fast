@@ -16,6 +16,9 @@ from torch.nn import functional as F
 
 from utils.cv import smart_resize
 
+from .sr_common import extend_rgb_under_alpha, upscale_rgba
+from .sr_common import side_weights as _side_weights
+
 logger = None  # set by callers if needed; keep module import side-effect free
 
 
@@ -162,18 +165,21 @@ def load_cugan(path, device=None):
 
 
 # --------------------------------------------------------------- 分块推理
-def _side_weights(n, ov, lo_clamped, hi_clamped):
-    w = np.ones(n, np.float32)
-    if not lo_clamped:
-        w[:ov] = np.linspace(1.0 / ov, 1, ov)
-    if not hi_clamped:
-        w[-ov:] = np.linspace(1, 1.0 / ov, ov)
-    return w
+# UpCunet4x 的 reflect padding 固定 19px,torch 要求 padding 严格小于输入维度,
+# 即部件两边都需 ≥20px;更小的拆分部件(如小饰品)不满足,且模型在其上也无法
+# 给出有意义超分,直接 Lanczos4 4x 回退(调用方随后统一缩到目标画布)。
+CUGAN_MIN_SIDE = 20
 
 
 def tiled_upscale(model, x01, tile=512, overlap=32):
-    '''float32 0..1 HxWx3 -> 4x HxWx3,重叠 tile 线性混合防接缝。'''
+    '''float32 0..1 HxWx3 -> 4x HxWx3,重叠 tile 线性混合防接缝。
+
+    小于 CUGAN_MIN_SIDE×CUGAN_MIN_SIDE 的部件不经过模型(reflect padding 会失败),
+    回退 Lanczos4 4x。
+    '''
     h, w = x01.shape[:2]
+    if h < CUGAN_MIN_SIDE or w < CUGAN_MIN_SIDE:
+        return cv2.resize(x01, (w * 4, h * 4), interpolation=cv2.INTER_LANCZOS4)
     out = np.zeros((h * 4, w * 4, 3), np.float32)
     wsum = np.zeros((h * 4, w * 4, 1), np.float32)
     dev = next(model.parameters()).device
@@ -201,46 +207,8 @@ def tiled_upscale(model, x01, tile=512, overlap=32):
 
 
 # --------------------------------------------------------------- alpha 感知放大
-def extend_rgb_under_alpha(rgb01, a01, sigma=8.0):
-    '''透明区 RGB 用归一化高斯模糊(alpha bleed)延展,给 SR 提供边缘颜色引导。'''
-    if a01.min() > 0.03:
-        return rgb01
-    af = a01[..., None]
-    num = cv2.GaussianBlur(rgb01 * af, (0, 0), sigma)
-    den = cv2.GaussianBlur(a01, (0, 0), sigma)[..., None]
-    ext = num / np.maximum(den, 1e-6)
-    return np.where(af > 0.03, rgb01, ext)
-
-
+# 骨架(bleed/bbox/alpha 缩放/贴回)在 sr_common,与 SeedVR2 共享;此处只接 4x 推理。
 def upscale_rgba_layers(layers, fullpage, target, model, tile=512, overlap=32):
-    '''逐层 RGBA:RGB 走 Real-CUGAN,alpha 单独 LANCZOS4/AREA,坐标按 bbox 贴回。'''
-    src_h, src_w = fullpage.shape[:2]
-    tx, ty = target / float(src_w), target / float(src_h)
-
-    def process(img):
-        h, w = img.shape[:2]
-        a = img[..., 3].astype(np.float32) / 255.0
-        a_t = smart_resize(a, (target, target),
-                           upscale_interpolation=cv2.INTER_LANCZOS4,
-                           downscale_interpolation=cv2.INTER_AREA)
-        out_rgb = np.zeros((target, target, 3), np.float32)
-        if a.max() > 0.03:
-            mask = (a > 0.03).astype(np.uint8)
-            ys, xs = np.where(mask > 0)
-            m = 8
-            y0, y1 = max(0, ys.min() - m), min(h, ys.max() + 1 + m)
-            x0, x1 = max(0, xs.min() - m), min(w, xs.max() + 1 + m)
-            rgb = img[y0:y1, x0:x1, :3].astype(np.float32) / 255.0
-            ext = extend_rgb_under_alpha(rgb, a[y0:y1, x0:x1])
-            sr = tiled_upscale(model, ext, tile=tile, overlap=overlap)
-            tw = max(1, int(round((x1 - x0) * tx)))
-            th = max(1, int(round((y1 - y0) * ty)))
-            interp = cv2.INTER_AREA if sr.shape[0] >= th and sr.shape[1] >= tw else cv2.INTER_LANCZOS4
-            rgb_t = cv2.resize(sr, (tw, th), interpolation=interp)
-            dx0, dy0 = int(round(x0 * tx)), int(round(y0 * ty))
-            dx1, dy1 = min(target, dx0 + tw), min(target, dy0 + th)
-            out_rgb[dy0:dy1, dx0:dx1] = rgb_t[:dy1 - dy0, :dx1 - dx0]
-        out = np.concatenate([np.clip(out_rgb, 0, 1), a_t[..., None]], axis=2)
-        return (out * 255.0).clip(0, 255).astype(np.uint8)
-
-    return {tag: process(img) for tag, img in layers.items()}, process(fullpage)
+    '''逐层 RGBA:RGB 走 Real-CUGAN 分块 4x,alpha 单独 LANCZOS4/AREA,坐标按 bbox 贴回。'''
+    return upscale_rgba(layers, fullpage, target,
+                        lambda ext, size: tiled_upscale(model, ext, tile=tile, overlap=overlap))

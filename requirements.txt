@@ -10,6 +10,8 @@ opencv-python
 pillow
 numpy<2.0
 einops
+# 可选超分 SeedVR2 vendored 配置系统需要:
+omegaconf
 psd-tools
 scikit-learn
 tqdm
