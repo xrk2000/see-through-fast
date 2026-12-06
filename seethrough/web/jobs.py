@@ -6,6 +6,7 @@ import gc
 import logging
 from pathlib import Path
 import queue
+import re
 import threading
 import time
 import traceback
@@ -178,7 +179,117 @@ class JobManager:
                              t0=time.time(), t1=time.time())
                 self.log(job, '[webui] ' + RESTART_HINT)
                 return
-            self._run_job(job)
+            if job.get('kind') == 'export':
+                self._run_export(job)
+            else:
+                self._run_job(job)
+
+    def new_export_job(self, job, srcname, target, upscaler):
+        '''从已完成任务派生按需导出任务:入同一工作队列(GPU 串行),
+        产物写回父任务的 out 目录,不新建任务文件夹。'''
+        with self.lock:
+            if self.worker_broken:
+                raise RuntimeError(RESTART_HINT)
+            if self._closing:
+                raise RuntimeError('任务队列已关闭')
+        jid = time.strftime('%m%d-%H%M%S') + '-x' + uuid.uuid4().hex[:5]
+        label = f'{srcname} · 超分 {target}×{target}' + ('' if upscaler == 'off' else f' · {upscaler}')
+        return {
+            'id': jid, 'status': 'queued', 'kind': 'export', 'parent': job['id'],
+            'src': srcname, 'cfg': {'export_size': target, 'upscaler': upscaler},
+            'files': [label], 'stage': '排队中', 'progress': 0, 'log': deque(maxlen=500),
+            'results': [], 'dir': job['dir'], 't0': None, 't1': None,
+            'error': '', 'memory': None,
+        }
+
+    def _run_export(self, job):
+        '''超分(原任务第四阶段):读取父任务落盘的 stage3 部件,按目标画布/超分重建 PSD。
+        导出任务本身只是队列串行的内部载体(WebUI 不显示),进度/错误日志写入父任务。'''
+        parent = self.jobs.get(job.get('parent'))
+        log_to = parent if parent is not None else job
+        self._update(job, status='running', t0=time.time(), stage='超分 · 准备', progress=5)
+        self.log(log_to, f'[webui] 开始超分(第四阶段): {job["src"]} → '
+                         f'{job["cfg"]["export_size"]}×{job["cfg"]["export_size"]} · {job["cfg"]["upscaler"]}')
+        notes = [0]
+        try:
+            from .deferred import export_from_manifest
+
+            def on_note(text):
+                notes[0] += 1
+                # 「部件 i/n」文字映射为真实进度(10% 装载 → 85% 超分完成),
+                # 其余阶段沿用旧的按次数推进
+                m = re.search(r'(\d+)\s*/\s*(\d+)', text)
+                if m and int(m.group(2)) > 0:
+                    progress = int(10 + 75 * int(m.group(1)) / int(m.group(2)))
+                else:
+                    progress = min(90, 10 + notes[0] * 20)
+                self._update(job, stage=f'超分 · {text}', progress=progress)
+
+            def on_log(line):
+                # SeedVR2 子进程日志行(装载/分块推理/崩溃输出)进父任务日志
+                self.log(log_to, f'[seedvr2] {line}')
+
+            result = export_from_manifest(job['dir'], job['src'],
+                                          job['cfg']['export_size'], job['cfg']['upscaler'],
+                                          progress_cb=on_note, log_cb=on_log)
+            if result.get('noop'):
+                self.log(log_to, f'[webui] {job["src"]} {result["size"]} 无超分导出已存在,直接复用')
+            else:
+                self.log(log_to, f'[webui] {job["src"]} -> {result["size"]}×{result["size"]}'
+                              f'({result["label"]}), {result["seconds"]:.1f}s')
+            final = self.artifacts.build_results(job, str(Path(job['dir']) / 'out'),
+                                                 psd_names=[Path(result['psd']).name])
+            # 产物实际写在父任务目录(build_results 按导出任务 id 拼 URL 会 404):
+            # 一律改回父任务 id 前缀,MCP status/artifacts 才能取到可解析的链接
+            parent_id = job.get('parent')
+            if parent_id:
+                for r in final:
+                    for key in ('psd', 'depth', 'json', 'preview', 'sheet', 'viewer'):
+                        if r.get(key):
+                            r[key] = (r[key].replace(f"/runs/{job['id']}/", f"/runs/{parent_id}/")
+                                      .replace(f"/viewer/{job['id']}/", f"/viewer/{parent_id}/"))
+            parts_name = result.get('parts_name')
+            if parts_name:
+                for r in final:
+                    r['viewer'] = f"/viewer/{job['parent']}/{parts_name}#parts"
+                    r['vlabel'] = 'SR 部件查看器'
+            self._update(job, results=final, status='done', progress=100, stage='完成')
+            if not result.get('noop'):
+                self._record_sr(job, result)
+        except (Exception, SystemExit) as error:
+            self._error(job, error)
+            self.log(log_to, f'[webui] 超分失败: {error}')
+            self.log(job, traceback.format_exc())
+        finally:
+            self._update(job, t1=time.time())
+
+    def _record_sr(self, job, result):
+        '''超分/重采样导出完成后把结果摘要回填父任务(主页下载按钮与前后对比用)。
+        URL 一律用父任务 jid 前缀;parts_name 为空(同尺寸)时不记录。'''
+        parts_name = result.get('parts_name')
+        parent_id = job.get('parent')
+        if not parts_name or not parent_id:
+            return
+        with self.lock:
+            parent = self.jobs.get(parent_id)
+            if parent is None:
+                return
+            psd_name = Path(result['psd']).name
+            info = {'src': job['src'], 'size': result['size'],
+                    'upscaler': result['upscaler'], 'label': result['label'],
+                    'parts': parts_name,
+                    'psd': f'/runs/{parent_id}/out/{psd_name}',
+                    'viewer': f'/viewer/{parent_id}/{parts_name}#parts',
+                    'seconds': round(result['seconds'], 1), 't': time.time()}
+            depth_name = Path(result['depth']).name if result.get('depth') else None
+            if depth_name and (Path(job['dir']) / 'out' / depth_name).is_file():
+                info['depth'] = f'/runs/{parent_id}/out/{depth_name}'
+            preview_name = f'preview_{psd_name[:-4]}.png'
+            if (Path(job['dir']) / 'out' / preview_name).is_file():
+                info['preview'] = f'/runs/{parent_id}/out/{preview_name}'
+            parent.setdefault('sr', {})[job['src']] = info
+        self.log(parent, f'[webui] 超分完成: {job["src"]} -> {info["size"]}×{info["size"]}'
+                         f'({info["label"]}), 下载 PSD 将使用超分版本')
 
     def _run_job(self, job):
         self._update(job, status='running', t0=time.time(), stage='加载模型 / 准备', progress=2)
@@ -225,7 +336,8 @@ class JobManager:
                             entry = self.artifacts.stage_preview_hair(job, payload.get('hair'), srcname)
                             if entry:
                                 results_extra.append(entry)
-                            self.artifacts.stage_preview_parts(job, payload.get('zparts') or [], srcname)
+                            self.artifacts.stage_preview_parts(job, payload.get('zparts') or [], srcname,
+                                                               frame=payload.get('frame'))
                             if payload.get('zparts_nosr'):
                                 self.artifacts.stage_preview_parts(job, payload['zparts_nosr'], srcname,
                                                                    subdir='stage3_parts_nosr')

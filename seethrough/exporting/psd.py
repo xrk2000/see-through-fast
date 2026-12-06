@@ -9,9 +9,10 @@ from utils.io_utils import save_psd, dict2json
 logger = logging.getLogger("seethrough.export")
 
 def dump_psd_outputs(tag2pinfo, frame_size, psd_savep):
+    # 图层顺序 = 传入 dict 的顺序(调用方负责:一次性管线按深度中位数远→近,
+    # 按需导出按清单顺序——用户查看器「保存」调整过的 z 序由此生效)。
     part_dict_list = list(tag2pinfo.values())
     psd_depth_savep = osp.splitext(psd_savep)[0] + '_depth.psd'
-    part_dict_list.sort(key=lambda x: x['depth_median'], reverse=True)
     save_psd(psd_savep, part_dict_list, frame_size[0], frame_size[1])
     save_psd(psd_depth_savep, part_dict_list, frame_size[0], frame_size[1], mode='L', img_key='depth')
     for pdict in tag2pinfo.values():

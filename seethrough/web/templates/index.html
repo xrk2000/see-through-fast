@@ -24,9 +24,6 @@
 <label class="f">推理分辨率(质量)<span class="res-row"><select id="resolution">
 {% for value, text in resolutions %}<option value="{{ value }}"{% if value == rec.get('resolution') %} selected{% endif %}>{{ text }}</option>{% endfor %}
 </select><span class="res-step"><button type="button" id="res_up" title="上调一档(128,768-2048)">▲</button><button type="button" id="res_down" title="下调一档(128,768-2048)">▼</button></span></span></label>
-<label class="f">导出画布(Live2D)<select id="export_size">
-{% for value, text in exports %}<option value="{{ value }}"{% if value == rec.get('export_size') %} selected{% endif %}>{{ text }}</option>{% endfor %}
-</select></label>
 <label class="f">深度分辨率<select id="resolution_depth">
 {% for value, text in depths %}<option value="{{ value }}"{% if value == 768 %} selected{% endif %}>{{ text }}</option>{% endfor %}
 </select></label>
@@ -41,7 +38,6 @@
         <label class="f">种子<input type="number" id="seed" value="42"></label>
         <label class="chk"><input type="checkbox" id="lr_split"> 左/右拆分（手臂/腿/鞋/眼/眉/耳）</label>
         <label class="chk"><input type="checkbox" id="hair_split"> 头发前后拆分（LaMa 补全）</label>
-        <label class="chk"><input type="checkbox" id="upscaler"{% if not upscaler_available %} disabled title="未下载超分权重:运行 download_models 选项 5"{% endif %}> Real-CUGAN 超分（保守 4x{% if not upscaler_available %}，未下载{% endif %}）</label>
       </div>
       <details>
         <summary>高级选项</summary>

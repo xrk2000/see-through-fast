@@ -51,12 +51,12 @@ function page(initial={name:'官方示例.png',url:'/api/default-image'},indexed
   const ids=['jobs','files','image-input','input-previews','fcount','go','default-image-data',
     'env',
     'importbtn','import-input','examples-row','clear-sel',
-    'resolution','res_up','res_down','export_size','resolution_depth','steps','seed','attention',
+    'resolution','res_up','res_down','resolution_depth','steps','seed','attention',
     'activation_chunk_size','vram_limit_gb',
-    'nf4','low_vram','vae_on_cpu','frame_microbatch','lr_split','hair_split','upscaler','no_stage_offload','vram_trace'];
+    'nf4','low_vram','vae_on_cpu','frame_microbatch','lr_split','hair_split','no_stage_offload','vram_trace'];
   const elements=Object.fromEntries(ids.map(id=>{const e=new Element();e.id=id;return [id,e]}));
   elements['default-image-data'].textContent=JSON.stringify(initial);
-  for(const [id,value] of Object.entries({resolution:'1536',export_size:'2048',resolution_depth:'768',steps:'30',seed:'42',attention:'auto',activation_chunk_size:'1024'}))elements[id].value=value;
+  for(const [id,value] of Object.entries({resolution:'1536',resolution_depth:'768',steps:'30',seed:'42',attention:'auto',activation_chunk_size:'1024'}))elements[id].value=value;
   const download=deferred(),body=deferred(),window=new Element();
   const created=[],revoked=[],requests=[],alerts=[],submissions=[],imports=[];
   const controls={submitOK:true,submitError:false,submitGate:null,examples:new Map(),
@@ -151,14 +151,13 @@ for(const [lr_split,hair_split] of [[true,false],[false,true],[true,true]]){
   });
 }
 
-test('upscaler checkbox reaches multipart as 1 and defaults to 0',async()=>{
+test('submit multipart carries no export/upscaler fields (on-demand export moved to viewer)',async()=>{
   const p=page(null);await settle();p.pick([new File(['sr'],'sr.png')]);
-  p.elements.upscaler.checked=true;
   await p.submit();
-  await capture(p,[{name:'sr.png',bytes:'sr'}],{upscaler:true});
-  const p2=page(null);await settle();p2.pick([new File(['sr2'],'sr2.png')]);
-  await p2.submit();
-  await capture(p2,[{name:'sr2.png',bytes:'sr2'}],{upscaler:false});
+  await capture(p,[{name:'sr.png',bytes:'sr'}]);
+  const form=p.submissions.at(-1).form;
+  assert.equal(form.get('export_size'),null);
+  assert.equal(form.get('upscaler'),null);
 });
 
 test('resolution stepper moves in 128 steps within 768-2048 and submits the value',async()=>{
@@ -418,6 +417,70 @@ test('no default makes no download; invalid extension preserves prior selection'
 test('cancelling before default completes still permits default selection',async()=>{
   const p=page();p.pick([]);p.headers();p.body('default');await settle();
   assert.deepEqual(names(p),['官方示例.png']);
+});
+
+// ---- 超分(第四阶段)进度条与日志复制按钮(renderCard/srText 纯渲染层) ----
+
+test('srText formats running stage and error',()=>{
+  const p=page(null);
+  const srText=p.context.srText;
+  assert.equal(srText({status:'error',error:'超分失败: boom'}),'超分失败: 超分失败: boom');
+  assert.equal(srText({status:'running',stage:'超分 · 部件 3/24'}),'超分中(部件 3/24)…');
+  assert.equal(srText({status:'running'}),'超分中(排队)…');
+  assert.equal(srText({status:'queued',stage:'超分 · 准备'}),'超分中(准备)…');
+});
+
+test('renderCard includes log copy button for every job',()=>{
+  const p=page(null);
+  const renderCard=p.context.renderCard;
+  const job={id:'jid-1',status:'done',files:['a.png'],results:[{name:'a',psd:'/x.psd',layers:2}],sr:{}};
+  const html=renderCard(job);
+  assert.match(html,/data-copy="jid-1"/);
+  assert.match(html,/>复制日志</);
+});
+
+test('renderCard shows sr progress bar only while export is busy',()=>{
+  const p=page(null);
+  const renderCard=p.context.renderCard;
+  const job={id:'jid-2',status:'done',files:['a.png'],results:[{name:'a',psd:'/x.psd',layers:2}],sr:{}};
+  const idle=renderCard(job);                 // 无进行中的导出任务:无进度条
+  assert.doesNotMatch(idle,/class="xbar"/);
+  const running=renderCard(job,{status:'running',stage:'超分 · 部件 2/24',progress:50});
+  assert.match(running,/class="xbar"/);
+  assert.match(running,/width:50%/);
+  assert.match(running,/超分中\(部件 2\/24\)…/);
+  const failed=renderCard(job,{status:'error',error:'OOM'});
+  assert.match(failed,/超分失败: OOM/);
+  assert.doesNotMatch(failed,/class="xbar"/);  // 失败/完成:不再显示进度条
+});
+
+test('renderCard disables 8192 for seedvr2 but not for cugan/off',()=>{
+  const p=page(null);
+  const renderCard=p.context.renderCard;
+  const job={id:'jid-3',status:'done',files:['a.png'],results:[{name:'a',psd:'/x.psd',layers:2}],sr:{}};
+  const vr=renderCard(job,undefined,{sr:'seedvr2',size:'4096'});
+  assert.match(vr,/value="8192"[^>]*disabled/,'SeedVR2 选中时 8192 应禁用(上限 4096)');
+  const ok=renderCard(job,undefined,{sr:'cugan',size:'8192'});
+  assert.doesNotMatch(ok,/value="8192"[^>]*disabled/,'CUGAN 可用 8192');
+  assert.match(ok,/value="8192" selected/);
+  const off=renderCard(job,undefined,{sr:'off',size:'8192'});
+  assert.doesNotMatch(off,/value="8192"[^>]*disabled/);
+});
+
+test('renderCard seedvr2 option disabled hints download + update_env when unavailable',async()=>{
+  // ENV_SR 由 /api/env 回填(controls.env),渲染须随之禁用 SeedVR2 选项
+  const p=page(null,undefined,{env:envPayload({sr:{cugan:true,seedvr2:false}})});
+  await settle();
+  const renderCard=p.context.renderCard;
+  const job={id:'jid-4',status:'done',files:['a.png'],results:[{name:'a',psd:'/x.psd',layers:2}],sr:{}};
+  const html=renderCard(job);
+  assert.match(html,/value="seedvr2"[^>]*disabled/,'ENV_SR.seedvr2=false 时选项禁用');
+  assert.match(html,/update_env\.bat/,'禁用提示须提到 update_env.bat');
+  assert.match(html,/download_models/,'禁用提示须提到 download_models');
+  const ok=page(null,undefined,{env:envPayload({sr:{cugan:true,seedvr2:true}})});
+  await settle();
+  const okHtml=ok.context.renderCard(job);
+  assert.doesNotMatch(okHtml,/value="seedvr2"[^>]*disabled/);
 });
 
 after(()=>{if(process.env.MULTIPART_OUTPUT)fs.writeFileSync(process.env.MULTIPART_OUTPUT,JSON.stringify(multipart),'utf8')});

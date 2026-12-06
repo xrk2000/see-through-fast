@@ -32,8 +32,8 @@ def build_marigold(repo_dir, nf4=False, group_offload=False, offload_blocks=1,
                    compile_unet=False, component_offload=True, activation_chunk_size=1024):
     return get_default_engine().build_marigold(**locals())
 
-def run_single_staged(srcp, out_dir, *, nf4, resolution, export_size, resolution_depth, steps,
-                      depth_steps, seed, tblr_split=False, decode_batch=1, attention='auto',
+def run_single_staged(srcp, out_dir, *, nf4, resolution, resolution_depth, steps,
+                      depth_steps, seed, export_size=None, tblr_split=False, decode_batch=1, attention='auto',
                       group_offload=False, group_offload_blocks=1, compile=False,
                       no_stage_offload=False, low_vram=False, vae_on_cpu=False, frame_microbatch=False, model_dir=None,
                       layerdiff_dir=None, depth_dir=None, save_to_psd=True, progress_cb=None,

@@ -86,7 +86,7 @@ function defaultData(){
     full:{tag:'full',url:'/runs/job1/out/stage1_sample.png'}
   };
 }
-function runViewer({hash='',data=defaultData(),pixels}={}){
+function runViewer({hash='',data=defaultData(),pixels,canvasPixelFn}={}){
   const ids={};
   const byId=id=>{
     if(!ids[id]){
@@ -96,10 +96,13 @@ function runViewer({hash='',data=defaultData(),pixels}={}){
     return ids[id];
   };
   const calls=[];
+  let canvasCount=0;   // canvasPixelFn 按创建序号取像素(drawDepth 的 tmp 画布,序号 0 为 pickCv)
   const context={
     document:{
       getElementById:byId,
-      createElement:tag=>tag==='canvas'?makeCanvas(pixels):new El(tag)
+      createElement:tag=>tag==='canvas'
+        ?makeCanvas(canvasPixelFn?canvasPixelFn(canvasCount++):pixels)
+        :new El(tag)
     },
     location:{pathname:'/viewer/job1/sample',hash},
     Image:MockImage,
@@ -389,14 +392,77 @@ test('SR mode option is rendered server-side only when a before set exists',()=>
   assert.match(html,/\{% if viewer_data\['nosr'\] %\}/);
 });
 
-test('Viridis maps grayscale to purple, teal and yellow and preserves alpha',async()=>{
+test('Plasma maps near (low value) to warm yellow and far/background to indigo, alpha preserved',async()=>{
   const pixels=[0,0,0,0,128,128,128,127,255,255,255,255];
   const viewer=runViewer({hash:'#depth',pixels});
   await viewer.flush();
-  assert.match(html,/<option value="viridis">/);
-  viewer.ids.ddisp.onchange({target:{value:'viridis'}});
+  assert.match(html,/<option value="plasma">/);
+  viewer.ids.ddisp.onchange({target:{value:'plasma'}});
   const preview=viewer.ids.cvR._ctx.lastImage._ctx;
-  assert.deepEqual([...preview.painted],[68,1,84,0,33,144,140,127,253,231,37,255]);
+  // 伪彩方向反转+极值拉伸:近(0)→plasma[255] 黄,中(128)→plasma[127],
+  // 背景(=拉伸最大值)与灰度一致用白色,各像素 alpha 原样保留
+  assert.deepEqual([...preview.painted],
+                   [240,249,33,0,203,70,121,127,255,255,255,255]);
   viewer.ids.ddisp.onchange({target:{value:'raw'}});
-  assert.equal(viewer.ids.cvR._ctx.lastImage._ctx.painted,undefined);
+  // raw 模式像素值原样输出(含 alpha)
+  assert.deepEqual([...viewer.ids.cvR._ctx.lastImage._ctx.painted],
+                   [0,0,0,0,128,128,128,127,255,255,255,255]);
+});
+
+test('depth background is colored by its own value; stretch includes it in the range',async()=>{
+  // dimg MockImage 无 _xyxy → 10×10;drawDepth 每次只创建一个 tmp 画布(不再建 mask)
+  const W=10,H=10,N=W*H;
+  const depthP=new Uint8ClampedArray(N*4);
+  for(let q=0;q<N;q++){
+    const k=q*4;
+    depthP[k+3]=255;
+    const v=q<25?64:(q<50?192:255); // 部件内两档深度;背景 255=最远,一起染色
+    depthP[k]=depthP[k+1]=depthP[k+2]=v;
+  }
+  const viewer=runViewer({hash:'#depth',
+    canvasPixelFn:i=>i===0?[0,0,0,255]:depthP});
+  await viewer.flush();
+  assert.equal(viewer.ids.cvR.width,10,'右画布为部件大小的框(dimg 10×10),不再整帧');
+  const painted=()=>viewer.ids.cvR._ctx.lastImage._ctx.painted;
+  let p=painted();
+  // raw:全部像素(含背景)原样,背景不再被置透明
+  for(let q=0;q<N;q++)assert.equal(p[q*4+3],255,`像素 ${q} alpha 保持`);
+  assert.equal(p[0],64);
+  assert.equal(p[25*4],192);
+  assert.equal(p[50*4],255,'背景保留自身深度值');
+  // plasma 伪彩(极值拉伸后反转,深度高=远→低端色):mn=64,mx=255;
+  // 64→g=0→plasma[255],192→g≈171→plasma[84],背景 255(=拉伸最大值)→白色(与灰度一致)
+  viewer.ids.ddisp.onchange({target:{value:'plasma'}});
+  p=painted();
+  assert.deepEqual([p[0],p[1],p[2]],[240,249,33],'plasma[255] ← 拉伸后 0(深度 64)');
+  assert.deepEqual([p[25*4],p[25*4+1],p[25*4+2]],[154,22,159],'plasma[84] ← 拉伸后 171(深度 192)');
+  assert.deepEqual([p[50*4],p[50*4+1],p[50*4+2]],[255,255,255],'背景 255 → 白色(同灰度/拉伸)');
+  // stretch:极值含背景(mn=64,mx=255),192→(192-64)*255/191≈171;背景 255→255
+  viewer.ids.ddisp.onchange({target:{value:'stretch'}});
+  p=painted();
+  assert.equal(p[0],0,'最小值 64 → 0');
+  assert.equal(p[25*4],171,'192 → 171(背景 255 计入极值)');
+  assert.equal(p[50*4],255,'背景 255=最大值 → 255');
+});
+
+test('parts-only viewer (SR sets): no reference row, save/export hidden, all parts toggled',async()=>{
+  const data=defaultData();
+  data.parts_only=true;
+  data.layers=data.parts;   // 路由回退:layers 即部件清单
+  data.depths=[];
+  const viewer=runViewer({data});
+  await viewer.flush();
+  assert.equal(rows(viewer).length,2,'无参考底行');
+  assert.equal(viewer.ids.saveorder.hidden,true,'SR 集不提供保存');
+  assert.equal(viewer.ids.exportpsd.hidden,true,'SR 集不提供导出调整后 PSD');
+  assert.equal(viewer.ids.vset.value,'P','强制部件模式');
+  assert.match(viewer.ids.stat.textContent,/显示 2\/2/,'状态栏分母不减参考底');
+  viewer.ids.hideall.onclick();
+  assert.ok(rows(viewer).every(r=>r.children[0].checked===false),'hideall 覆盖全部部件(含第一个)');
+  viewer.ids.showall.onclick();
+  assert.ok(rows(viewer).every(r=>r.children[0].checked===true),'showall 覆盖全部部件');
+});
+
+test('vset layer option is server-side gated for parts-only sets',()=>{
+  assert.match(html,/\{% if not viewer_data\['parts_only'\] %\}/);
 });

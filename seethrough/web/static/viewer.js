@@ -3,6 +3,7 @@ const LAYERS=DATA.layers;
 const DEPTHS=DATA.depths;
 const PARTS=DATA.parts;
 const NOSR=DATA.nosr||[];
+const PARTS_ONLY=!!DATA.parts_only;   // 超分/重采样部件集:无阶段1图层,只开部件模式
 const FULL=DATA.full;
 const cv=document.getElementById('cvL'),ctx=cv.getContext('2d');
 const dv=document.getElementById('cvR'),dctx=dv.getContext('2d');
@@ -10,14 +11,40 @@ const listEl=document.getElementById('list');
 const pickCv=document.createElement('canvas');pickCv.width=1;pickCv.height=1;
 const pctx=pickCv.getContext('2d',{willReadFrequently:true});
 const imgs=[];let sized=false,mode='ovl',sel=null,dimg=null,srim=null,dshow='raw',curSet='L',dragIt=null,setGen=0;
-// Sample OpenCV's Viridis every 17 gray levels and interpolate once for 8-bit depth.
-const viridisStops=[[68,1,84],[72,26,108],[71,47,125],[65,68,135],[57,86,140],[49,104,142],[42,120,142],[35,136,142],
-  [31,152,139],[34,168,132],[53,183,121],[84,197,104],[122,209,81],[165,219,54],[210,226,27],[253,231,37]];
-const viridis=Array.from({length:256},(_,gray)=>{
-  const i=Math.min(Math.floor(gray/17),viridisStops.length-2);
-  const t=(gray-17*i)/17;
-  return viridisStops[i].map((c,k)=>Math.round(c+(viridisStops[i+1][k]-c)*t));
-});
+// Plasma(感知均匀色图:深紫蓝→品红→橙→黄):matplotlib 256 级 sRGB 查找表
+// (BSD-3-Clause;数据转录自 MITK ColorTables/Plasma.h,源 github.com/BIDS/colormap)
+const plasma=[[13,8,135],[16,7,136],[19,7,137],[22,7,138],[25,6,140],[27,6,141],[29,6,142],[32,6,143],
+  [34,6,144],[36,6,145],[38,5,145],[40,5,146],[42,5,147],[44,5,148],[46,5,149],[47,5,150],
+  [49,5,151],[51,5,151],[53,4,152],[55,4,153],[56,4,154],[58,4,154],[60,4,155],[62,4,156],
+  [63,4,156],[65,4,157],[67,3,158],[68,3,158],[70,3,159],[72,3,159],[73,3,160],[75,3,161],
+  [76,2,161],[78,2,162],[80,2,162],[81,2,163],[83,2,163],[85,2,164],[86,1,164],[88,1,164],
+  [89,1,165],[91,1,165],[92,1,166],[94,1,166],[96,1,166],[97,0,167],[99,0,167],[100,0,167],
+  [102,0,167],[103,0,168],[105,0,168],[106,0,168],[108,0,168],[110,0,168],[111,0,168],[113,0,168],
+  [114,1,168],[116,1,168],[117,1,168],[119,1,168],[120,1,168],[122,2,168],[123,2,168],[125,3,168],
+  [126,3,168],[128,4,168],[129,4,167],[131,5,167],[132,5,167],[134,6,166],[135,7,166],[136,8,166],
+  [138,9,165],[139,10,165],[141,11,165],[142,12,164],[143,13,164],[145,14,163],[146,15,163],[148,16,162],
+  [149,17,161],[150,19,161],[152,20,160],[153,21,159],[154,22,159],[156,23,158],[157,24,157],[158,25,157],
+  [160,26,156],[161,27,155],[162,29,154],[163,30,154],[165,31,153],[166,32,152],[167,33,151],[168,34,150],
+  [170,35,149],[171,36,148],[172,38,148],[173,39,147],[174,40,146],[176,41,145],[177,42,144],[178,43,143],
+  [179,44,142],[180,46,141],[181,47,140],[182,48,139],[183,49,138],[184,50,137],[186,51,136],[187,52,136],
+  [188,53,135],[189,55,134],[190,56,133],[191,57,132],[192,58,131],[193,59,130],[194,60,129],[195,61,128],
+  [196,62,127],[197,64,126],[198,65,125],[199,66,124],[200,67,123],[201,68,122],[202,69,122],[203,70,121],
+  [204,71,120],[204,73,119],[205,74,118],[206,75,117],[207,76,116],[208,77,115],[209,78,114],[210,79,113],
+  [211,81,113],[212,82,112],[213,83,111],[213,84,110],[214,85,109],[215,86,108],[216,87,107],[217,88,106],
+  [218,90,106],[218,91,105],[219,92,104],[220,93,103],[221,94,102],[222,95,101],[222,97,100],[223,98,99],
+  [224,99,99],[225,100,98],[226,101,97],[226,102,96],[227,104,95],[228,105,94],[229,106,93],[229,107,93],
+  [230,108,92],[231,110,91],[231,111,90],[232,112,89],[233,113,88],[233,114,87],[234,116,87],[235,117,86],
+  [235,118,85],[236,119,84],[237,121,83],[237,122,82],[238,123,81],[239,124,81],[239,126,80],[240,127,79],
+  [240,128,78],[241,129,77],[241,131,76],[242,132,75],[243,133,75],[243,135,74],[244,136,73],[244,137,72],
+  [245,139,71],[245,140,70],[246,141,69],[246,143,68],[247,144,68],[247,145,67],[247,147,66],[248,148,65],
+  [248,149,64],[249,151,63],[249,152,62],[249,154,62],[250,155,61],[250,156,60],[250,158,59],[251,159,58],
+  [251,161,57],[251,162,56],[252,163,56],[252,165,55],[252,166,54],[252,168,53],[252,169,52],[253,171,51],
+  [253,172,51],[253,174,50],[253,175,49],[253,177,48],[253,178,47],[253,180,47],[253,181,46],[254,183,45],
+  [254,184,44],[254,186,44],[254,187,43],[254,189,42],[254,190,42],[254,192,41],[253,194,41],[253,195,40],
+  [253,197,39],[253,198,39],[253,200,39],[253,202,38],[253,203,38],[252,205,37],[252,206,37],[252,208,37],
+  [252,210,37],[251,211,36],[251,213,36],[251,215,36],[250,216,36],[250,218,36],[249,220,36],[249,221,37],
+  [248,223,37],[248,225,37],[247,226,37],[247,228,37],[246,230,38],[246,232,38],[245,233,38],[245,235,39],
+  [244,237,39],[243,238,39],[243,240,39],[242,242,39],[241,244,38],[241,245,37],[240,247,36],[240,249,33]];
 function zoomF(){return parseFloat(document.getElementById('zoom').value)/100}
 function applyZoom(zz){
   if(zz===undefined)zz=zoomF();
@@ -43,7 +70,7 @@ function redraw(){
     n++;
   }
   if(mode==='ovl')overlaySelection();
-  document.getElementById('stat').textContent=cv.width+'×'+cv.height+' · 显示 '+n+'/'+(imgs.length-1)+' 层';
+  document.getElementById('stat').textContent=cv.width+'×'+cv.height+' · 显示 '+n+'/'+(imgs.length-(PARTS_ONLY?0:1))+' 层';
 }
 // 右画布仅对照/SR 模式显示; 选中部件的框 + mask 叠加在左画布合成图之上
 function stageRVisible(){return mode==='cmp'||mode==='sr'}
@@ -70,26 +97,40 @@ function drawDepth(){
   const pt=document.getElementById('ptag');
   if(!tag||!dimg||!dimg.complete||!dimg.naturalWidth){
     pt.textContent=tag?(tag+' · 无深度'):'深度';
-    if(mode==='cmp'&&sel&&sel.xyxy){dv.width=cv.width;dv.height=cv.height;applyZoom()}
+    if(sel&&sel.xyxy){
+      dv.width=sel.xyxy[2]-sel.xyxy[0];dv.height=sel.xyxy[3]-sel.xyxy[1];
+    }
+    applyZoom();
     return
   }
   pt.textContent=tag+' · 深度';
   const w=dimg.naturalWidth,h=dimg.naturalHeight;
   const tmp=document.createElement('canvas');tmp.width=w;tmp.height=h;
   const tc=tmp.getContext('2d');tc.drawImage(dimg,0,0);
+  const idata=tc.getImageData(0,0,w,h),p=idata.data;
   if(dshow!=='raw'){
-    const idata=tc.getImageData(0,0,w,h),p=idata.data;
+    // stretch 与伪彩共用极值拉伸(含背景,一起计入范围)
     let mn=255,mx=0;
-    if(dshow==='stretch'){for(let k=0;k<p.length;k+=4){const v=p[k];if(v<mn)mn=v;if(v>mx)mx=v}}
+    for(let k=0;k<p.length;k+=4){
+      const v=p[k];if(v<mn)mn=v;if(v>mx)mx=v;
+    }
     if(mx<=mn){mn=0;mx=255}
     const inv=255/(mx-mn);
-    for(let k=0;k<p.length;k+=4){const v=p[k];
+    for(let k=0;k<p.length;k+=4){
+      const v=p[k];
       if(dshow==='stretch'){const g=(v-mn)*inv;p[k]=g;p[k+1]=g;p[k+2]=g}
-      else{const c=viridis[v];p[k]=c[0];p[k+1]=c[1];p[k+2]=c[2]}}
-    tc.putImageData(idata,0,0);
+      else{const g=Math.max(0,Math.min(255,Math.round((v-mn)*inv)));
+           if(g>=255){p[k]=255;p[k+1]=255;p[k+2]=255}   // 背景(=拉伸最大值)与灰度一致用白
+           else{const c=plasma[255-g];p[k]=c[0];p[k+1]=c[1];p[k+2]=c[2]}}
+    }
   }
-  if(mode==='cmp'&&sel&&sel.xyxy){dv.width=cv.width;dv.height=cv.height;dctx.drawImage(tmp,sel.xyxy[0],sel.xyxy[1])}
-  else{dv.width=w;dv.height=h;dctx.drawImage(tmp,0,0)}
+  tc.putImageData(idata,0,0);
+  // 部件大小的框:背景(部件轮廓外)按自身深度值一起染色,不做透明/纯色填充——
+  // 整帧透明区域过大,纯色填充与画面不协调。
+  // 伪彩:先极值拉伸(与拉伸模式同法),再反转进 Plasma——近(低值)暖端黄,
+  // 远(高值)→ 低端深蓝;背景(=拉伸最大值)与灰度/拉伸模式一致用白色
+  dv.width=w;dv.height=h;
+  dctx.drawImage(tmp,0,0);
   applyZoom();
 }
 // SR 对比模式右画布: 选中部件的 before(Lanczos4)版本
@@ -153,11 +194,11 @@ function setMode(m){
   document.getElementById('mode').value=m;
   if(m==='cmp'||m==='sr'){
     // 默认选中左栏顶行: 部件模式顶=最近(数组末位), 图层模式为插入序首项
-    const t=(sel&&sel!==imgs[0])?sel:((curSet==='P'&&imgs.length>1)?imgs[imgs.length-1]:(imgs[1]||null));
+    const t=(sel&&!sel.ref)?sel:((curSet==='P'&&imgs.length>1)?imgs[imgs.length-1]:(imgs[PARTS_ONLY?0:1]||null));
     if(t)solo(t);
     setSel(t);
   }else{
-    for(let k=1;k<imgs.length;k++)imgs[k].visible=true;
+    for(let k=(PARTS_ONLY?0:1);k<imgs.length;k++)imgs[k].visible=true;
     syncCbs();
     updateStageR();
     applyZoom();
@@ -195,7 +236,7 @@ function mkRow(it){
   const soloBtn=document.createElement('button');soloBtn.className='solo';soloBtn.textContent='单独看';
   soloBtn.onclick=e=>{e.stopPropagation();solo(it);setSel(it)};
   row.append(cb,tag,soloBtn);
-  if(curSet==='P'&&!isRef){
+  if(curSet==='P'&&!isRef&&!PARTS_ONLY){
     const up=document.createElement('button');up.className='solo';up.textContent='↑';up.title='上移(更近)';
     up.onclick=e=>{e.stopPropagation();step(it,1)};
     const dn=document.createElement('button');dn.className='solo';dn.textContent='↓';dn.title='下移(更远)';
@@ -288,8 +329,8 @@ function onDragEnd(){
 function loadSet(which){
   curSet=which;
   document.getElementById('vset').value=which;
-  document.getElementById('exportpsd').hidden=(which!=='P'||!PARTS.length);
-  document.getElementById('saveorder').hidden=(which!=='P'||!PARTS.length);
+  document.getElementById('exportpsd').hidden=(which!=='P'||!PARTS.length||PARTS_ONLY);
+  document.getElementById('saveorder').hidden=(which!=='P'||!PARTS.length||PARTS_ONLY);
   document.getElementById('expstate').textContent='';
   imgs.length=0;sized=false;
   cv.width=0;cv.height=0;sel=null;dimg=null;mode='ovl';
@@ -297,9 +338,11 @@ function loadSet(which){
   updateStageR();
   document.getElementById('mode').value='ovl';
   const gen=++setGen;   // 旧集合的迟到加载不得改动画布
-  const ref={img:new Image(),visible:false,ref:true,tag:FULL.tag};
-  ref.img.onload=()=>{if(gen===setGen)redraw()};
-  ref.img.src=FULL.url;imgs.push(ref);
+  if(!PARTS_ONLY){   // 超分部件集没有阶段1整页图,不放参考底
+    const ref={img:new Image(),visible:false,ref:true,tag:FULL.tag};
+    ref.img.onload=()=>{if(gen===setGen)redraw()};
+    ref.img.src=FULL.url;imgs.push(ref);
+  }
   (which==='P'?PARTS:LAYERS).forEach((p,i)=>{
     const o={img:new Image(),visible:true,i:i,tag:p.tag,part:p,
              median:which==='P'?p.median:undefined,
@@ -369,16 +412,16 @@ document.getElementById('saveorder').onclick=async()=>{
   btn.disabled=false;btn.textContent='保存';
 };
 document.getElementById('showall').onclick=()=>{
-  for(let k=1;k<imgs.length;k++)imgs[k].visible=true;
+  for(let k=(PARTS_ONLY?0:1);k<imgs.length;k++)imgs[k].visible=true;
   syncCbs();redraw()};
 document.getElementById('hideall').onclick=()=>{
-  for(let k=1;k<imgs.length;k++)imgs[k].visible=false;
+  for(let k=(PARTS_ONLY?0:1);k<imgs.length;k++)imgs[k].visible=false;
   syncCbs();setSel(null)};
 document.getElementById('zoom').oninput=()=>applyZoom();
 document.getElementById('mode').onchange=e=>setMode(e.target.value);
 document.getElementById('ddisp').onchange=e=>{dshow=e.target.value;drawDepth()};
 document.getElementById('vset').onchange=e=>loadSet(e.target.value);
-loadSet(location.hash==='#parts'?'P':'L');   // 只加载入口所需集合,避免两套图片竞争画布尺寸
+loadSet(PARTS_ONLY?'P':(location.hash==='#parts'?'P':'L'));   // 只加载入口所需集合,避免两套图片竞争画布尺寸;超分部件集只有部件
 if(location.hash==='#depth'){
   document.getElementById('mode').value='cmp';setMode('cmp');
 }

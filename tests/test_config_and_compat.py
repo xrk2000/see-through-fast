@@ -21,9 +21,29 @@ def test_cli_auto_defaults_and_explicit_zero_are_distinct():
     assert calls == [1]
 
 
+def test_upscaler_is_enum_with_legacy_bool_compat():
+    assert normalize_web_config({})['upscaler'] == 'off'
+    assert normalize_web_config({'upscaler': 'seedvr2'})['upscaler'] == 'seedvr2'
+    assert normalize_web_config({'upscaler': 'cugan'})['upscaler'] == 'cugan'
+    assert normalize_web_config({'upscaler': '1'})['upscaler'] == 'cugan', '旧复选框值兼容'
+    assert normalize_web_config({'upscaler': True})['upscaler'] == 'cugan'
+    assert normalize_web_config({'upscaler': 'OFF'})['upscaler'] == 'off'
+    with pytest.raises(ValueError):
+        normalize_web_config({'upscaler': 'realesrgan'})
+
+
+def test_cli_upscaler_flag_forms():
+    from seethrough.cli import parse_args
+    assert parse_args(['--srcp', 'x.png']).upscaler == 'off'
+    assert parse_args(['--srcp', 'x.png', '--upscaler']).upscaler == 'cugan'
+    assert parse_args(['--srcp', 'x.png', '--upscaler', 'seedvr2']).upscaler == 'seedvr2'
+    with pytest.raises(SystemExit):
+        parse_args(['--srcp', 'x.png', '--upscaler', 'realesrgan'])
+
+
 def test_http_missing_nf4_keeps_legacy_false():
     cfg = normalize_web_config({})
-    assert cfg['nf4'] is False and cfg['resolution'] == 2048 and cfg['export_size'] == 2048
+    assert cfg['nf4'] is False and cfg['resolution'] == 2048 and cfg['export_size'] == 0
     assert cfg['activation_chunk_size'] == 1024 and cfg['vram_limit_gb'] is None
     assert normalize_web_config({'activation_chunk_size': '0', 'vram_limit_gb': '0'})['vram_limit_gb'] == 0
 

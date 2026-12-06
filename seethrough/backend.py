@@ -12,7 +12,8 @@ from .model_store import resolve_model_dir, resolve_repo_dirs
 from .stages.layerdiff import run_layerdiff
 from .stages.depth import run_depth
 from .stages.extract import further_extract
-from .exporting.psd import export_resize, dump_psd_outputs, save_intermediates
+from .exporting.psd import dump_psd_outputs, save_intermediates
+from .sr_common import upscale_parts, load_export_upscaler, release_export_upscaler
 from .runtime.memory import MemoryTrace
 from .runtime.budget import configure_memory_budget
 from .runtime.hardware import recommend_config, nf4_supported
@@ -23,7 +24,7 @@ logger = logging.getLogger('seethrough.engine')
 
 def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_depth, steps,
                       depth_steps, seed, tblr_split=False, lr_split=False, hair_split=False,
-                      upscaler=False,
+                      upscaler='off',
                        decode_batch=1, attention='auto',
                       group_offload=False, group_offload_blocks=1, compile=False,
                       no_stage_offload=False, low_vram=False, vae_on_cpu=False, frame_microbatch=False, model_dir=None,
@@ -34,19 +35,28 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
 
     依次 yield:
       ('stage1-start', None)                        进入阶段 1(加载/构建 LayerDiff)
-      ('stage1', {'layers', 'fullpage'})            图层已生成(已缩放到导出画布)
+      ('stage1', {'layers', 'fullpage'})            图层已生成(推理分辨率)
       ('stage2-start', None)                        进入阶段 2(构建 Marigold)
       ('stage2', {'depths', 'depth_meta'})          深度已生成
       ('stage3-start', None)                        进入阶段 3(拆分 + PSD 导出)
       ('stage3', {'psd', 'parts', 'total', 'hair', 'zparts'})   全部完成
         hair: hair_split 或 tblr_split 开启时为 [{'tag':'hairb'|'hairf', 'img', 'xyxy'}],否则 None
-        zparts: 按最终 z 序(远→近)排列的部件列表 [{'tag','img','dimg','median','xyxy'}]
+        zparts: 按最终 z 序(远→近)排列的部件列表 [{'tag','img','dimg','median','xyxy'}](推理分辨率)
+        超分/导出放大只作用于 PSD 导出部件(stage3 内),webui 预览始终为推理分辨率。
     progress_cb(pct, note): 阶段 3 子步骤进度回调(pct 为整体百分比 72-91),可选。
     生成器帧持有中间数组,迭代结束后自动释放;CLI 和 WebUI 共用本执行路径。
     '''
     validate_low_vram_options(low_vram, vae_on_cpu, frame_microbatch=frame_microbatch, compile_unet=compile,
                               group_offload=group_offload, component_offload=not no_stage_offload,
                               decode_batch=decode_batch, attention=attention)
+    # 超分开关:枚举 off/cugan/seedvr2;兼容旧 bool(True 视为 cugan)
+    if upscaler is True:
+        upscaler = 'cugan'
+    elif upscaler is False or upscaler in (None, '', '0'):
+        upscaler = 'off'
+    if upscaler not in ('off', 'cugan', 'seedvr2'):
+        raise ValueError(f'upscaler 必须为 off/cugan/seedvr2,收到 {upscaler!r}')
+    sr_on = upscaler != 'off'
     trace = _memory_trace
     budget = trace.configuration.get('budget')
     model_dir, msrc = resolve_model_dir(model_dir)
@@ -92,24 +102,8 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
     t0 = time.time()
     layers, fullpage = run_layerdiff(pipe_ld, input_img, resolution=resolution,
                                      num_inference_steps=steps, seed=seed, disable_progressbar=disable_progressbar)
-    # 可选 Real-CUGAN 超分:主路径用 SR 结果,同时保留 Lanczos4 的 before 版本供查看器对比
-    layers_before = fullpage_before = None
-    if upscaler:
-        from .sr_cugan import load_cugan, upscale_rgba_layers
-        from .sr_weights import cugan_target, valid_cugan_file
-        weight = cugan_target(model_dir)
-        if not valid_cugan_file(weight):
-            raise FileNotFoundError(
-                f'Real-CUGAN 超分权重缺失或 SHA-256 校验失败: {weight}\n'
-                f'请先运行 download_models.bat 选择选项 5,或 python tools/download_models.py --set sr')
-        target = export_size or resolution
-        t_sr = time.time()
-        layers_sr, fullpage_sr = upscale_rgba_layers(layers, fullpage, target, load_cugan(weight))
-        layers_before, fullpage_before = export_resize(layers, fullpage, target)
-        layers, fullpage = layers_sr, fullpage_sr
-        logger.info(f'[upscaler] Real-CUGAN 保守 4x, {time.time() - t_sr:.1f}s')
-    else:
-        layers, fullpage = export_resize(layers, fullpage, export_size)
+    # 超分/导出放大已移至 stage3(PSD 导出前,部件级):webui 预览与深度/拆分全程
+    # 使用推理分辨率,避免在 4096 画布上跑深度/拆分/双份对比集的内存与耗时。
     logger.info(f'[layerdiff] {len(layers)} layers, {time.time() - t0:.1f}s')
     if stage_offload:
         engine.offload('layerdiff')
@@ -134,12 +128,6 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
                                             num_inference_steps=depth_steps, seed=seed,
                                             disable_progressbar=disable_progressbar, return_blend=save_intermediate_images)
     logger.info(f'[marigold] {len(depths)} depth maps, {time.time() - t0:.1f}s')
-    # before 版本的深度要在 marigold 卸载前跑(复用同一 pipe,约 +17s)
-    depths_before = depth_meta_before = None
-    if upscaler:
-        depths_before, depth_meta_before, _ = run_depth(
-            pipe_md, layers_before, fullpage_before, resolution=resolution_depth,
-            num_inference_steps=depth_steps, seed=seed, disable_progressbar=True, return_blend=False)
     if stage_offload:
         engine.offload('marigold')
     yield ('stage2', {'depths': depths, 'depth_meta': depth_meta})
@@ -156,18 +144,11 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
                                 hair_split=hair_split or tblr_split,
                                 progress_cb=progress_cb)
     logger.info(f'[extract] {len(tag2pinfo)} parts, {time.time() - t0:.1f}s')
-    # before(Lanczos4)部件集:供查看器 SR 对比;不写 PSD
-    zparts_nosr = None
-    if upscaler:
-        tag2pinfo_nosr = further_extract(layers_before, depths_before, depth_meta_before, fullpage_before,
-                                         lr_split=lr_split or tblr_split,
-                                         hair_split=hair_split or tblr_split,
-                                         progress_cb=None)
-        zparts_nosr = [{'tag': pd['tag'], 'img': pd['img'], 'xyxy': [int(v) for v in pd['xyxy']],
-                        'median': float(pd['depth_median'])}
-                       for pd in sorted(tag2pinfo_nosr.values(), key=lambda x: x['depth_median'], reverse=True)]
-        del layers_before, fullpage_before, depths_before
-        logger.info(f'[upscaler] before parts, {len(zparts_nosr)}')
+
+    # z 序基准:深度中位数远→近(PSD 图层顺序与 manifest/zparts 一致;
+    # dump_psd_outputs 按传入 dict 顺序写,不再内部重排)
+    tag2pinfo = {k: pd for k, pd in
+                 sorted(tag2pinfo.items(), key=lambda kv: kv[1]['depth_median'], reverse=True)}
 
     # 头发前后拆分件(dump 会剥离 img,先持有引用)
     hair = None
@@ -176,15 +157,35 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
         hair = [{'tag': 'hairb(后发)', 'img': hb['img'], 'xyxy': [int(v) for v in hb['xyxy']]},
                 {'tag': 'hairf(前发)', 'img': hp['img'], 'xyxy': [int(v) for v in hp['xyxy']]}]
 
-    # 最终 z 序部件(远→近,与 dump_psd_outputs 的排序一致;dimg=部件自身深度裁剪)
+    # 最终 z 序部件(远→近;dimg=部件自身深度裁剪)
     zparts = [{'tag': pd['tag'], 'img': pd['img'], 'dimg': pd['depth'],
                'median': float(pd['depth_median']), 'xyxy': [int(v) for v in pd['xyxy']]}
-              for pd in sorted(tag2pinfo.values(), key=lambda x: x['depth_median'], reverse=True)]
+              for pd in tag2pinfo.values()]
 
+    # 推理画布尺寸(部件落盘 manifest 的 frame 与导出缩放基准;不随导出画布变)
+    src_h, src_w = fullpage.shape[:2]
     psd_savep = None
     if save_to_psd:
         psd_savep = osp.join(out_dir, srcname + '.psd')
-        dump_psd_outputs(tag2pinfo, fullpage.shape[:2], psd_savep)
+        # 导出放大(超分或 Lanczos)只作用于 PSD 部件:推理分辨率 -> 导出画布。
+        # cugan=Real-CUGAN 保守 4x;seedvr2=SeedVR2-3B 一步扩散(任意目标分辨率)。
+        target = (export_size or resolution) if sr_on else (export_size or 0)
+        export_parts, frame = tag2pinfo, (src_h, src_w)
+        if target and (target, target) != (src_h, src_w):
+            trace.begin('sr_export')
+            t_exp = time.time()
+            sr_fn, model, label = None, None, 'Lanczos4'
+            if sr_on and target > src_h:
+                sr_fn, model, label = load_export_upscaler(upscaler, model_dir)
+            elif sr_on:
+                logger.info(f'[upscaler] 目标 {target} 不大于推理 {src_h},跳过模型超分直接缩放')
+            try:
+                export_parts = upscale_parts(tag2pinfo, (src_h, src_w), target, sr_fn)
+                frame = (target, target)
+            finally:
+                release_export_upscaler(model, upscaler)
+            logger.info(f'[upscaler] {label} 导出 {src_h}->{target}, {time.time() - t_exp:.1f}s')
+        dump_psd_outputs(export_parts, frame, psd_savep)
         logger.info(f'[psd] {psd_savep}')
     if attn_stats['used'] or attn_stats['fallback']:
         logger.info(f"[attn] {attn_stats['backend']}: used={attn_stats['used']} fallback={attn_stats['fallback']}")
@@ -200,7 +201,8 @@ def execute(engine, srcp, out_dir, *, nf4, resolution, export_size, resolution_d
     memory = trace.report()
     logger.info(f'[vram] peak allocated this image: {trace.peak_allocated / 2**30:.2f} GiB')
     yield ('stage3', {'psd': psd_savep, 'parts': len(tag2pinfo), 'total': time.time() - t_all,
-                      'hair': hair, 'zparts': zparts, 'memory': memory, 'zparts_nosr': zparts_nosr})
+                      'hair': hair, 'zparts': zparts, 'memory': memory,
+                      'frame': [int(src_h), int(src_w)]})
 
 
 

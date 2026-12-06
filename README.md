@@ -25,8 +25,10 @@
 | 步骤 | 脚本 | 作用 |
 |---|---|---|
 | 1 | [install_env.bat](install_env.bat) | 用内置 uv 创建 `.venv`，按显卡/驱动自动选择 CUDA 轮子（40 系 cu126/128、50 系 cu128/130），装 torch + 全部依赖并自检 |
-| 2 | [download_models.bat](download_models.bat) | 交互式选择模型精度（NF4 5.4 GB / bf16 12.8 GB / 都下 17.8 GB），ModelScope 下载，默认附带 LaMa 权重；选项 5 可补下可选的 Real-CUGAN 超分权重（约 6 MB） |
+| 2 | [download_models.bat](download_models.bat) | 交互式选择模型精度（NF4 5.4 GB / bf16 12.8 GB / 都下 17.8 GB），ModelScope 下载，默认附带 LaMa 权重；选项 5/6/7 可补下可选超分权重（Real-CUGAN 约 6 MB、SeedVR2-3B FP8 约 3.7 GB / FP16 约 6.9 GB） |
+| 2b | [update_env.bat](update_env.bat) | **可选**，仅在下载了 SeedVR2 权重（选项 6/7）后需要：安装其运行依赖（rotary-embedding-torch / psutil，约 1 MB，幂等可重跑）。不下 SeedVR2 就不用运行 |
 | 3 | [start.bat](start.bat) | 启动 WebUI（自动打开浏览器） |
+| 可选 | [update.bat](update.bat) | 一键更新代码：git 仓库且 git 可用时走 `git pull`（本地改动先备份 + stash），否则下载 GitHub 最新源码 zip 按差异覆盖（直连 → gh-proxy 回退）。`.venv`/模型/任务/输出永不触碰，覆盖前备份到 `out\update_backup\`；`--dry-run` 只看计划 |
 
 两个安装脚本都支持 `--dry-run` 只打印计划；`install_env.bat --cuda 126|128|130` 可手动指定 CUDA 版本。完整指引见包内 [快速开始.md](快速开始.md)。
 
@@ -64,7 +66,7 @@ python -m pip install -r requirements.txt
 python webui.py --open-browser
 ```
 
-服务默认监听 `http://127.0.0.1:8765`。启动后选择图片、检查推理参数，再提交任务。模型首次加载和下载可能需要较长时间。
+服务默认监听 `http://127.0.0.1:8765`。启动后选择图片、检查推理参数，再提交任务。模型首次加载和下载可能需要较长时间。任务默认产出推理分辨率 PSD；导出画布与超分算法在拆图完成后于部件查看器中按需选择（也可经 MCP `export` 工具），详见[配置说明 · 按需导出](docs/configuration.md#按需导出拆图后选择画布与超分)。
 
 Windows 用户也可以双击 [start.bat](start.bat)，启动成功后会自动打开浏览器。启动器依次选择项目虚拟环境、`SEETHROUGH_PYTHON`、PATH 中的 Python；依赖检查失败时会尝试安装 [requirements.txt](requirements.txt)。
 
@@ -134,6 +136,7 @@ WebUI 用于本地工作流，当前没有内置身份认证。默认保留回�
 - [See-through](https://github.com/shitagaki-lab/see-through)：模型与基础方法。
 - [ComfyUI-See-through](https://github.com/jtydhr88/ComfyUI-See-through)：参考的集成与推理优化实现。
 - [Real-CUGAN](https://github.com/bilibili/ailab/tree/main/Real-CUGAN)（bilibili aiLAB）：可选导出超分的模型架构与权重；架构代码改编自 chaiNNer [spandrel](https://github.com/chaiNNer-org/spandrel)（MIT）。权重不在本仓库分发，使用条件见 `seethrough/sr_weights.py`。
+- [SeedVR2](https://github.com/ByteDance-Seed/SeedVR)（ByteDance Seed）：可选导出超分（一步扩散）；推理代码 vendored 自 [not-ski/ComfyUI-SeedVR2](https://github.com/not-ski/ComfyUI-SeedVR2)（MIT，上游 SeedVR 核心为 Apache-2.0，署名链见 `seethrough/vendor/seedvr2/VENDORED.md`），权重取自 ModelScope `Comfy-Org/SeedVR2`（Apache-2.0），不在本仓库分发。
 
 ## 许可证
 

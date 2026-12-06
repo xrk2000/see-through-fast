@@ -92,6 +92,36 @@ pre{background:#0d1117;border:1px solid var(--line);border-radius:9px;padding:10
 .r .nm{font-weight:600;margin:7px 0 3px;font-size:13.5px}
 a.dl{color:#fbbf24;text-decoration:none;font-size:12.5px;margin-right:10px}
 a.dl:hover{text-decoration:underline}
+/* 项目行导出控件(与左侧参数面板同款下拉 + 醒目按钮) */
+.r.wide{grid-column:1/-1}
+.prow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.prow .psel{width:auto;padding:5px 8px;font-size:12.5px;border-radius:8px}
+.pbtn{display:inline-block;border:0;border-radius:8px;padding:6px 14px;font-size:12.5px;font-weight:700;
+  cursor:pointer;text-decoration:none;color:#1a1206;background:linear-gradient(135deg,#fbbf24,var(--acc2));
+  box-shadow:0 2px 10px #f9731633}
+a.pbtn:hover,button.pbtn:hover{filter:brightness(1.07)}
+a.pbtn:active,button.pbtn:active{transform:translateY(1px)}
+button.pbtn:disabled{opacity:.55;cursor:default;filter:grayscale(.4)}
+.xstate{font-size:12px;color:var(--sub)}
+.xstate a.dl{margin-right:0}
+/* 超分(第四阶段)进度条:项目行内细条,与阶段文字并列 */
+.xbar{flex:1 1 110px;min-width:80px;height:6px;background:var(--field);border-radius:5px;overflow:hidden}
+.xbar>i{display:block;height:100%;background:linear-gradient(90deg,#38bdf8,#818cf8);width:0;transition:width .5s}
+/* 任务卡顶行「复制日志」按钮(小号幽灵样式,不与主操作抢视觉) */
+.copy{border:1px solid var(--line);background:var(--chip);color:var(--sub);border-radius:7px;
+  padding:2px 10px;font-size:11.5px;cursor:pointer;white-space:nowrap}
+.copy:hover{color:var(--acc);border-color:var(--acc)}
+.copy:disabled{opacity:.6;cursor:default}
+/* 下载行:超分控件的下面一行;已超分图像(对比条)的右边是下载按钮 */
+.dlrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+.srstrip{display:inline-flex;flex-wrap:wrap;gap:10px;align-items:center;margin-right:6px}
+.srstrip .srt{font-size:12px;color:var(--sub)}
+.srstrip a{position:relative;display:block;width:96px;text-decoration:none}
+.srstrip a img{display:block;width:96px;height:auto;border-radius:7px;border:1px solid var(--line);
+  background:repeating-conic-gradient(#1c2230 0 25%,#141926 0 50%) 0 0/12px 12px}
+.srstrip a i{position:absolute;left:4px;top:4px;font-style:normal;font-size:11px;color:#fff;
+  background:#0d111ccc;border-radius:5px;padding:1px 6px}
+.srstrip a:hover img{border-color:var(--acc)}
 .meta{color:var(--sub);font-size:12px}
 .hint{color:var(--sub);font-size:12.5px}
 #jobs>.hint{display:block;text-align:center;padding:56px 0;border:1.5px dashed var(--line);border-radius:14px}

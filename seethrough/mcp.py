@@ -6,6 +6,7 @@
   submit     提交图片开始分层 PSD 推理(入队,串行执行)
   status     查询任务状态 / 进度 / 结果摘要
   wait       阻塞等待任务完成(轮询,带超时)
+  export     拆图完成后按需导出 PSD(选目标画布与超分)
   jobs       列出最近任务
   artifacts  取任务产物的本地绝对路径与下载 URL
 
@@ -125,13 +126,13 @@ def tool_submit(a):
             raise FileNotFoundError(osp.abspath(p))
     # 未显式指定的关键参数按本机显存推荐补齐(直连 HTTP API 时 nf4 缺省为 bf16,16GB 卡易 OOM)
     rec = {}
-    if not any(a.get(k) is not None for k in ('nf4', 'resolution', 'export_size', 'resolution_depth')):
+    if not any(a.get(k) is not None for k in ('nf4', 'resolution', 'resolution_depth')):
         try:
             rec = _http('GET', '/api/recommend', timeout=15)
         except Exception:
             rec = {}
     a = dict(a)
-    for k in ('nf4', 'resolution', 'export_size', 'resolution_depth'):
+    for k in ('nf4', 'resolution', 'resolution_depth'):
         if a.get(k) is None and k in rec:
             a[k] = rec[k]
     boundary = uuid.uuid4().hex
@@ -211,7 +212,8 @@ def tool_artifacts(a):
         return {'job_id': a['job_id'], 'status': j.get('status'),
                 'note': '任务未完成,暂无产物'}
     out = []
-    root = osp.join(APP_DIR, 'webui_runs', a['job_id'], 'out')
+    # 导出任务的产物写在父任务目录(自身无目录),本地路径按父任务推导
+    root = osp.join(APP_DIR, 'webui_runs', j.get('parent') or a['job_id'], 'out')
     for r in j.get('results') or []:
         ent = {'name': r.get('name')}
         for k in ('psd', 'depth', 'json', 'preview', 'sheet'):
@@ -225,8 +227,30 @@ def tool_artifacts(a):
     return {'job_id': a['job_id'], 'artifacts': out}
 
 
+def tool_export(a):
+    '''拆图完成后按需导出:从任务落盘部件按目标画布/超分重建 PSD(入队串行)。'''
+    job_id = a.get('job_id')
+    if not job_id:
+        raise ValueError('job_id 不能为空')
+    src = a.get('src')
+    if not src:
+        j = _http('GET', f'/api/job/{job_id}', timeout=15)
+        files = j.get('files') or []
+        if not files:
+            raise ValueError('任务没有输入图片,无法确定 src')
+        src = Path(files[0]).stem
+    fields = {'src': src,
+              'export_size': a.get('export_size', 2048),
+              'upscaler': a.get('upscaler', 'off')}
+    fields = {k: v for k, v in fields.items() if v is not None}
+    out = _http('POST', f'/api/job/{job_id}/export', fields=fields, timeout=60)
+    return {'export_job_id': out.get('id'), 'job_id': job_id, 'src': src,
+            'note': '导出已入队(单 GPU 串行);用 wait/status 以 export_job_id 跟踪,'
+                    '产物写回原任务 out 目录,artifacts 可取路径'}
+
+
 TOOLS = {
-    'recommend': ('按本机显存返回推荐配置(resolution/export_size/nf4)', tool_recommend, {}),
+    'recommend': ('按本机显存返回推荐配置(resolution/resolution_depth/nf4)', tool_recommend, {}),
     'submit': ('提交图片开始分层 PSD 推理(入队串行执行)。images=本地图片路径数组,其余参数可选',
                tool_submit, {'type': 'object',
                              'properties': {'images': {'type': 'array', 'items': {'type': 'string'}},
@@ -234,6 +258,15 @@ TOOLS = {
                              'required': ['images']}),
     'status': ('查询任务状态与结果摘要', tool_status,
                {'type': 'object', 'properties': {'job_id': {'type': 'string'}}, 'required': ['job_id']}),
+    'export': ('拆图完成后按需导出 PSD:job_id 必填;src 留空取第一张图;export_size 目标画布'
+               '(默认 2048;64 倍数,最大 8192;0 = 同推理分辨率,无超分时直接复用现成 PSD);'
+               'upscaler=off/cugan/seedvr2(默认 off)',
+               tool_export,
+               {'type': 'object',
+                'properties': {'job_id': {'type': 'string'}, 'src': {'type': 'string'},
+                               'export_size': {'type': 'integer'},
+                               'upscaler': {'type': 'string', 'enum': ['off', 'cugan', 'seedvr2']}},
+                'required': ['job_id']}),
     'wait': ('阻塞等待任务完成(默认 900s 超时,3s 轮询)', tool_wait,
              {'type': 'object', 'properties': {'job_id': {'type': 'string'},
                                                'timeout_s': {'type': 'integer'},

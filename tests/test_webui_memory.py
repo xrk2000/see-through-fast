@@ -64,7 +64,7 @@ class FakeArtifacts:
     @staticmethod
     def stage_preview_hair(*args): return None
     @staticmethod
-    def stage_preview_parts(*args): return None
+    def stage_preview_parts(*args, **kwargs): return None
     @staticmethod
     def build_results(*args): return []
 
@@ -135,7 +135,7 @@ def test_nonfatal_failure_releases_generator_and_next_job_works(web, message):
 
 
 def test_consumer_failure_explicitly_closes_held_generator(web):
-    web.artifacts.stage_preview_parts = lambda *args: (_ for _ in ()).throw(ValueError('preview failure'))
+    web.artifacts.stage_preview_parts = lambda *args, **kwargs: (_ for _ in ()).throw(ValueError('preview failure'))
     job = make_job(web)
     web.manager.run_job(job)
     assert job['status'] == 'error'
@@ -241,9 +241,9 @@ def test_stage3_memory_is_available_before_iterator_finishes(web):
     job = make_job(web)
     original = web.artifacts.stage_preview_parts
     seen = []
-    def capture(*args):
+    def capture(*args, **kwargs):
         seen.append(web.client.get('/api/job/'+job['id']).get_json()['memory'])
-        return original(*args)
+        return original(*args, **kwargs)
     web.artifacts.stage_preview_parts = capture
     web.manager.run_job(job)
     assert seen == [REPORT]

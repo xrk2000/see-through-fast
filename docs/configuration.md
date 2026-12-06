@@ -6,18 +6,18 @@
 
 ## 入口与默认值
 
-| 入口 | `nf4` / `resolution` / `export_size` 未指定时 | PSD 导出 |
+| 入口 | `nf4` / `resolution` 未指定时 | PSD 导出 |
 |---|---|---|
-| CLI / Python 引擎 | 三项中任意一项为 `None` 就查询推荐，仅补齐缺省项（`resolution_depth` 随之补齐，无需单独缺省） | CLI 须加 `--save_to_psd`；Python 配置默认开启 |
-| HTTP `POST /api/submit` | 固定为 `false` / `2048` / `2048`，不自动查询推荐 | 开启 |
-| Web 页面 | 首页将推荐值填入表单，提交的是表单当前值 | 开启 |
-| MCP `submit` | **只有 `nf4` / `resolution` / `export_size` / `resolution_depth` 全部未指定或为 `null` 才查询推荐**；任一项显式指定时，其余项采用 HTTP 默认值 | 开启 |
+| CLI / Python 引擎 | 两项中任意一项为 `None` 就查询推荐，仅补齐缺省项（`resolution_depth` / `export_size` 随之补齐，无需单独缺省） | CLI 须加 `--save_to_psd`；Python 配置默认开启 |
+| HTTP `POST /api/submit` | `nf4=false` / `resolution=2048`，不自动查询推荐；`export_size` 固定为 `0`（推理尺寸），放大在拆图完成后按需导出 | 开启 |
+| Web 页面 | 首页将推荐值填入表单，提交的是表单当前值；导出画布 / 超分不在提交表单中 | 开启 |
+| MCP `submit` | **只有 `nf4` / `resolution` / `resolution_depth` 全部未指定或为 `null` 才查询推荐**；任一项显式指定时，其余项采用 HTTP 默认值 | 开启 |
 
-例如 MCP 仅传 `{"nf4": true}` 时，分辨率和导出尺寸均为 `2048`。推荐查询失败时也会使用 HTTP 默认值。希望固定行为时，应显式提供这三项。
+例如 MCP 仅传 `{"nf4": true}` 时，分辨率按推荐补齐。推荐查询失败时也会使用 HTTP 默认值。希望固定行为时，应显式提供这些项。导出画布与超分算法见下文「按需导出」。
 
 [推荐策略](../seethrough/runtime/hardware.py)按设备总显存（GiB，分档前不取整）选择参数。这是配置规则，不是容量保证或性能结论：
 
-| 条件 | `nf4` | `resolution` | `export_size` | `resolution_depth` |
+| 条件 | `nf4` | `resolution` | `export_size`(CLI 一次性) | `resolution_depth` |
 |---|---|---|---|---|
 | 无可用 CUDA，或总显存 `< 8` | `true` | 768 | 1024 | 512 |
 | `8 ≤ 总显存 < 10` | `true` | 1024 | 1024 | 768 |
@@ -37,13 +37,13 @@
 |---|---|---|
 | `nf4` | `None`（自动） | CLI 用 `--nf4` 开启，`--no-nf4` 或 `--bf16` 强制 bf16；`--nf4` 与 `--bf16` 互斥 |
 | `resolution` | `None`（自动） | LayerDiff 推理分辨率，正整数 |
-| `export_size` | `None`（自动） | 导出方形画布尺寸；`0` 保留推理尺寸，不能为负数 |
-| `resolution_depth` | `None`（自动：<8 GB 取 512，其余 768） | 深度分辨率，正整数；CLI / Python 的 `-1` 跟随导出画布 |
+| `export_size` | `None`（自动） | 一次性导出方形画布尺寸；`0` 保留推理尺寸，不能为负数。Web / MCP 默认 `0`，放大在拆图完成后按需导出（见下文）；CLI / Python 仍可一次性指定 |
+| `resolution_depth` | `None`（自动：<8 GB 取 512，其余 768） | 深度分辨率，正整数；CLI / Python 的 `-1` 跟随输入图（即推理分辨率） |
 | `steps` / `depth_steps` | `30` / `-1` | LayerDiff / 深度步数；正整数，深度 `-1` 使用模型默认值 |
 | `seed` | `42` | 整数随机种子 |
 | `lr_split` | `false` | 左/右拆分（手臂 / 腿 / 鞋 / 眼睛 / 眉毛 / 耳朵。腿和鞋分别按两个清晰分离的轮廓拆分。画面左侧标为 `-r`，右侧标为 `-l`；单腿或轮廓相连时保留原层） |
 | `hair_split` | `false` | 头发前后拆分（LaMa 补全） |
-| `upscaler` | `false` | Real-CUGAN 保守档 4x 导出超分（默认关闭；权重需另行下载，见下文模型目录一节。开启后主导出路径使用 SR 结果，Lanczos4 版本另存为查看器「SR 对比」参照；权重缺失时任务报错并给出下载指引） |
+| `upscaler` | `off` | 一次性导出超分（字符串枚举，默认关闭）：`off` 关闭；`cugan` Real-CUGAN 保守档 4x；`seedvr2` SeedVR2-3B 一步扩散（任意目标分辨率，慢、显存高）。旧布尔值 `true` 等价 `cugan`。权重需另行下载（见下文模型目录一节）。超分只作用于写 PSD 前的导出部件（推理分辨率 → 导出画布），深度/拆分与查看器预览始终用推理分辨率；权重缺失时任务报错并给出下载指引。Web / MCP 不再在提交时选择超分，改为拆图完成后按需导出时指定（见下文「按需导出」） |
 | `tblr_split` | `false` | 兼容开关：同时开启以上两项拆分，单独生效值为两项与 `tblr_split` 的逻辑或 |
 | `decode_batch` | `1` | 透明 VAE 每批解码帧数，正整数 |
 | `attention` | `auto` | `auto`、`sdpa_flash`、`sdpa_cudnn`、`sage`、`flash` |
@@ -73,7 +73,7 @@ HTTP 使用 multipart 表单；布尔值只有字符串 `1` 表示真，省略�
 | 字段 | HTTP 默认 | 归一化 |
 |---|---|---|
 | `resolution` | 2048 | 正数先向下取 64 的倍数，再限制到 256–4096 |
-| `export_size` | 2048 | 正数先向下取 64 的倍数，再限制到 0–8192。放大导出用 Lanczos4 插值（预乘 alpha）；4096/8192 每层约 67/268 MB、PSD 可达数 GB，建议 ≥32 GB 内存 |
+| `export_size` | 0 | 正数先向下取 64 的倍数，再限制到 0–8192。Web / MCP 缺省即 `0`（推理尺寸），放大走按需导出；CLI 一次性导出用 Lanczos4 插值（预乘 alpha），4096/8192 每层约 67/268 MB、PSD 可达数 GB，建议 ≥32 GB 内存 |
 | `resolution_depth` | 768 | 正数先向下取 64 的倍数，再限制到 256–4096；**`-1` 会变为 256** |
 | `steps` | 30 | 限制到 1–200 |
 | `depth_steps` | -1 | 限制到 -1–100，`0` 报错 |
@@ -83,11 +83,25 @@ HTTP 使用 multipart 表单；布尔值只有字符串 `1` 表示真，省略�
 | `vram_limit_gb` | 空值 / `None` | 空白表示自动，其他值须为有限非负数，否则 400 |
 | `attention` | `auto` | 必须为上述后端之一，否则 400 |
 
-前七个数值字段先执行 `int(float(value))`，无法解析时采用各自默认值。低显存冲突同样在提交时返回 400。HTTP 的 `resolution_depth=-1` 不具备 CLI 的“跟随画布”语义，即使页面选项提供了该值。
+前七个数值字段先执行 `int(float(value))`，无法解析时采用各自默认值。低显存冲突同样在提交时返回 400。HTTP 的 `resolution_depth=-1` 不具备 CLI 的“跟随画布”语义，即使页面选项提供了该值（页面选项已改名为“跟随推理分辨率”）。
 
-HTTP / MCP 可提交的布尔字段为：`nf4`、`low_vram`、`frame_microbatch`、`vae_on_cpu`、`lr_split`、`hair_split`、`upscaler`、`tblr_split`、`no_stage_offload`、`group_offload`、`compile`、`vram_trace`。它们不提供 `decode_batch`、模型目录 / 来源、保存开关或进度条参数；Web 解码批次固定为 1。未识别的 HTTP 字段不参与配置。
+HTTP / MCP 可提交的布尔字段为：`nf4`、`low_vram`、`frame_microbatch`、`vae_on_cpu`、`lr_split`、`hair_split`、`tblr_split`、`no_stage_offload`、`group_offload`、`compile`、`vram_trace`。`upscaler` 为字符串枚举（`off`/`cugan`/`seedvr2`，旧值 `1`/`true` 兼容为 `cugan`）。它们不提供 `decode_batch`、模型目录 / 来源、保存开关或进度条参数；Web 解码批次固定为 1。未识别的 HTTP 字段不参与配置。
 
 首页推理分辨率下拉提供常用档位（768 / 1024 / 1280 / 1536 / 2048），右侧 ▲▼ 按钮在 768–2048 之间按 128 步进微调（非常用值在选项中显示为“自定义”），提交后按同一归一化处理；CLI 接受任意正整数分辨率。
+
+## 按需导出（拆图后选择画布与超分）
+
+拆分产物在任务完成时已按推理分辨率落盘（部件 RGBA + 自身深度 + z 序清单 + 推理画布记录），导出画布与超分算法因此与推理完全解耦：提交时只跑推理，任务默认产出**推理分辨率 PSD**；需要放大时在主页任务卡的「项目文件」行（或 MCP `export` 工具）里选择目标画布与超分（off / Real-CUGAN / SeedVR2-3B），按需重建 PSD。超分是原任务的**第四阶段**（推理 → 深度 → 拆分 → 超分），不生成独立任务卡。
+
+- 入口与下载（解耦）：项目行「下载 PSD」按钮**直接下载**——该图完成过超分则下载超分版本 PSD，否则下载推理分辨率原样 PSD，不经队列；「超分」是独立按钮，按所选画布/模型入队（画布选「同推理分辨率」时提示无需超分、不入队）。多图任务另有图片下拉决定作用对象。服务端入口 `POST /api/job/<jid>/export`，JSON 或表单字段 `src`（图片 stem，缺省取第一张）、`export_size`、`upscaler`；`export_size=0` 为「同推理分辨率」哨兵（服务端解析为推理画布边长）。超分任务入同一工作队列（GPU 串行），但**不作为独立任务卡显示**——它只是队列串行的内部载体，进度/错误就地显示在父任务卡项目行（「超分中(阶段)…」/「超分失败: …」），日志写入父任务；MCP 仍可用返回的导出任务 id 经 `status`/`wait` 跟踪
+- 超分前后对比：超分完成后主页项目卡出现对比条（前/后缩略图），**直接在新标签页打开对应预览图**（不进图层查看器）；超分部件集仍落盘 `out/stage3_parts/<src>__<尺寸>[_<超分>]/`（含 `frame.json`，支持链式再导出，也可手动开 `parts_only` 查看器逐部件检查）；任务快照新增 `sr` 字段（每张图的超分摘要：尺寸/模型/PSD/预览），刷新后下载按钮与对比条状态保持
+- 命名：推理尺寸无超分直接复用 `sample.psd`（noop）；其余为 `sample_<尺寸>[_<超分>].psd`（如 `sample_4096_seedvr2.psd`），互不覆盖
+- z 序：导出读取查看器“保存”后的当前顺序；未保存的调整不生效（前端会提示）
+- 超分权重缺失时导出请求返回 400 并给出下载指引（主页下拉按 `/api/env` 的 `sr` 可用性预先禁用）；目标不大于推理画布时自动跳过模型、直接 Lanczos 缩放
+- 旧任务（无 `frame.json`）放大导出返回明确错误；「下载 PSD」与提交时产出的 PSD 不受影响
+- `.stpx` 项目包不含超分状态：导入旧包后需重新超分
+- 部件/图层查看器不再提供按需导出面板（超分入口只在主页项目行）；查看器对照模式的右画布为**与选中部件同大小的框**，部件轮廓外的背景按自身（最远）深度值一起染色，不做透明/纯色填充；伪彩使用 **Plasma** 色图（matplotlib 256 级 sRGB 查找表；仅显示，落盘灰度仍为原始值）
+- CLI / Python 的一次性 `--export_size` / `--upscaler` 保持不变
 
 ## 模型路径与环境变量
 
@@ -112,7 +126,19 @@ models/SeeThrough/
 
 每个目录应保留完整 Diffusers 仓库布局，不能只放一个权重文件。已有模型可通过 `SEETHROUGH_MODEL_DIR` 直接复用。LaMa 补全在首次实际调用时下载并写入 torch hub 缓存，使用 [AnimeMangaInpainting 权重](https://huggingface.co/dreMaz/AnimeMangaInpainting)（约 195 MB）；它不存放在上述两个管线仓库中。懒下载与 [一键下载脚本](../tools/download_models.py) 都支持 `SEETHROUGH_LAMA_URL` 覆盖下载地址（默认从 ModelScope 下载，失败后尝试 hf-mirror，两个入口都校验同一 SHA-256）。
 
-可选的 Real-CUGAN 导出超分权重（`upscaler` 开关，约 6 MB）放在模型根目录的 `realcugan/up4x-latest-conservative.pth`，用 `download_models.bat` 选项 5 或 `python tools/download_models.py --set sr` 下载（默认 ModelScope 官方镜像，备用 hf-mirror / huggingface.co，下载与加载都校验 SHA-256；`SEETHROUGH_CUGAN_URL` 可覆盖地址）。权重版权归 bilibili（aiLAB），官方仓库未附明确开源许可，仅限个人使用，本仓库不分发；超分代码架构 vendored 自 chaiNNer spandrel（MIT）。开启超分会对 before（Lanczos4）部件集额外跑一遍深度 + 拆分（约 +20s、+2 GB 内存峰值），供查看器「SR 对比」模式使用；PSD 只含超分结果。
+可选的 Real-CUGAN 导出超分权重（`upscaler=cugan`，约 6 MB）放在模型根目录的 `realcugan/up4x-latest-conservative.pth`，用 `download_models.bat` 选项 5 或 `python tools/download_models.py --set sr` 下载（默认 ModelScope 官方镜像，备用 hf-mirror / huggingface.co，下载与加载都校验 SHA-256；`SEETHROUGH_CUGAN_URL` 可覆盖地址）。权重版权归 bilibili（aiLAB），官方仓库未附明确开源许可，仅限个人使用，本仓库不分发；超分代码架构 vendored 自 chaiNNer spandrel（MIT）。超分在部件拆分完成后、写 PSD 前进行（部件级，推理分辨率 → 导出画布）；小于 20×20 的极小部件（如小饰品）不满足 UpCunet4x reflect padding 的输入尺寸要求（固定 19px），自动改走 Lanczos4 4x 回退；深度/拆分与查看器预览用推理分辨率。查看器旧任务的「SR 对比」产物（`#sr`）仍可查看，新任务不再生成对照集。
+
+可选的 SeedVR2-3B 导出超分（`upscaler=seedvr2`）放在模型根目录的 `seedvr2/`：`seedvr2_3b_fp8_e4m3fn.safetensors`（约 3.16 GB，默认档）或 `seedvr2_3b_fp16.safetensors`（约 6.32 GB，全精度档）二选一，加 `ema_vae_fp16.safetensors`（约 478 MB，两档共用）。用 `download_models.bat` 选项 6（FP8）/ 7（FP16）或 `python tools/download_models.py --set seedvr2` / `--set seedvr2-fp16` 下载（默认 ModelScope `Comfy-Org/SeedVR2`，备用 hf-mirror / huggingface.co，下载与加载都校验 SHA-256；`SEETHROUGH_SEEDVR2_URL` 设为仓库裸目录 URL 可整体替换下载链）。推理代码 vendored 自 [not-ski/ComfyUI-SeedVR2](https://github.com/not-ski/ComfyUI-SeedVR2)（MIT，上游 SeedVR 核心为 Apache-2.0，署名链见 [seethrough/vendor/seedvr2/VENDORED.md](../seethrough/vendor/seedvr2/VENDORED.md)），权重取自 ModelScope `Comfy-Org/SeedVR2`（Apache-2.0），本仓库不分发权重。
+
+| 精度档 | dit 体积 | 说明 |
+|---|---|---|
+| FP8 e4m3（默认） | 约 3.16 GB | 原生 fp8 存储 + bf16 运算；3B 档社区无已知质量问题 |
+| FP16 | 约 6.32 GB | 全精度档，画质与 FP8 基本一致、略慢 |
+| NVFP4 / INT8 / MXFP8 | — | 镜像上有文件但 vendored 运行时无对应内核，**不支持**，下载器不提供 |
+
+SeedVR2 的运行依赖中，rotary-embedding-torch 与 psutil 不在基础 `requirements.txt` 内（`requirements-sr.txt`，约 1 MB）——按「环境跟着所选模型走」的原则，仅下载了 SeedVR2 权重（download_models 选项 6/7）的用户需要双击 [update_env.bat](../update_env.bat) 安装（幂等可重跑，`--dry-run` 只打印计划）；未装时 WebUI 的 SeedVR2 选项禁用并提示，接口/CLI 选择则直接报可读错误。Real-CUGAN 与其余功能无任何增量依赖。flash_attn / sageattention 仍为可选注意力后端（Windows 无官方轮子，vendored 层缺装/失败自动回退）。
+
+SeedVR2 为一步扩散超分：目标分辨率任意（非固定倍率），DiT 默认全驻留显存（fp8 约 3.4 GB）。超过 1536² 像素的区域自动分块重叠推理（1280 块 + 128 重叠、线性混合防接缝——块尺寸**含两侧重叠**恰为 1536² 预算；tile 取 1536 时内部块可达 1792² 即超预算 37%，8192 导出在该处实测 CUDA/整机内存崩溃；超分子进程在每次请求后清空 CUDA 缓存，防止逐部件形状各异导致的分配器碎片累积），把随 token 数线性增长的注意力激活压回预算内；rope 轴向频率表已按需构建——上游固定按 (1024,128,128) 全表生成（fp32 约 7.9 GiB，与 piece 尺寸无关，本地改为按最大序列长截断 T 轴、典型 ~0.6 GiB，输出逐位不变，`SEETHROUGH_SEEDVR2_ROPE_TIGHT=0` 恢复上游行为）。导出画布上限 8192，但 **SeedVR2 限于 4096**（8192 实测崩溃，UI 与接口均拒绝；超大画布请用 Real-CUGAN 或 Lanczos 缩放）。`SEETHROUGH_SEEDVR2_BLOCK_SWAP` 可设 block-swap 块数，但上游推理循环的收尾会把 DiT 搬回 CPU（单调用/进程设计），与逐层多次调用不兼容，swap>0 暂未验证，谨慎使用。16 GB 卡跑 4096 导出实测见 [docs/low_vram.md](low_vram.md)。超分发生在部件拆分后、PSD 写出前（此时 LayerDiff 与 Marigold 均已卸载，SR 独占显存窗口）。SeedVR2 装载会在主机留下 ~13–15 GB 进程内无法回收的 CUDA/驱动级内存（`del`/`gc`/`empty_cache` 实测回收为 0，每轮再净涨 ~5.5 GB），故默认在 spawn 子进程中运行超分：子进程退出即由 OS 一次性归还全部内存，子进程内 OOM/崩溃只让本次导出报「超分失败」而不拖垮 WebUI 长驻进程（`SEETHROUGH_SEEDVR2_SUBPROCESS=0` 回退进程内加载，仅供调试）。
 
 ### 一键安装脚本
 
@@ -127,7 +153,7 @@ models/SeeThrough/
 | 其他 NVIDIA 卡 | 按驱动分档 | 警告"未验证"后按 ≥572 分 `cu128`/`cu126` |
 | 无 NVIDIA 卡 / 驱动 < 560 | — | 报错终止（无 CPU 推理路径） |
 
-决策逻辑在 [tools/cuda_detect.py](../tools/cuda_detect.py)（纯标准库，可单独运行查看结果）；`install_env.bat --cuda 126|128|130` 覆盖自动判断，两个脚本均支持 `--dry-run` 只打印计划。模型下载脚本复用本节的仓库 ID 与目录规则，默认 `modelscope` 源，交互式选择精度（NF4 对 / bf16 对 / 两套 / 仅 LaMa / 仅 Real-CUGAN 超分权重），已存在的仓库自动跳过，可重跑续下。
+决策逻辑在 [tools/cuda_detect.py](../tools/cuda_detect.py)（纯标准库，可单独运行查看结果）；`install_env.bat --cuda 126|128|130` 覆盖自动判断，两个脚本均支持 `--dry-run` 只打印计划。模型下载脚本复用本节的仓库 ID 与目录规则，默认 `modelscope` 源，交互式选择精度（NF4 对 / bf16 对 / 两套 / 仅 LaMa / 仅 Real-CUGAN 超分权重 / 仅 SeedVR2-3B FP8 / 仅 SeedVR2-3B FP16），已存在的仓库自动跳过，可重跑续下。
 
 **全量包（开箱即用，自行构建）**：`build_bundle.py --full` 把 `.venv`（CUDA 12.8 环境）、独立 CPython（包内 `python/`）与 NF4 模型对一并打包（压缩后约 9.9 GiB、解压约 11 GB），解压后直接 `start.bat`。体积原因，该包**不随本仓库分发**，适合 U 盘或局域网拷贝；GitHub 只发布约 20 MB 的轻量包。三点机制：
 
@@ -147,6 +173,13 @@ WebUI 头部自检条展示 Python 解释器（版本/是否 venv）、CUDA（�
 | `HF_ENDPOINT` | Hugging Face 下载客户端端点，可指定镜像 |
 | `SEETHROUGH_LAMA_URL` | LaMa 权重下载地址覆盖；懒下载与 `tools/download_models.py` 生效（默认 ModelScope，备用 hf-mirror） |
 | `SEETHROUGH_CUGAN_URL` | Real-CUGAN 超分权重下载地址覆盖（设置后只尝试该地址，不再回退镜像；默认 ModelScope 官方仓库） |
+| `SEETHROUGH_SEEDVR2_URL` | SeedVR2 超分权重下载链覆盖（设为仓库裸目录 URL，dit 与 VAE 都按该前缀拼接；默认 ModelScope `Comfy-Org/SeedVR2` → hf-mirror → huggingface） |
+| `SEETHROUGH_SEEDVR2_BLOCK_SWAP` | SeedVR2 DiT block-swap 块数（默认 0 全驻留；>0 与逐层多次调用不兼容，见上文超分一节） |
+| `SEETHROUGH_SEEDVR2_ROPE_TIGHT` | SeedVR2 rope 频率表 T 轴按需构建（默认 1；0 恢复上游固定 1024 全表行为，仅排查用） |
+| `SEETHROUGH_SEEDVR2_KEEP_ON_GPU` | SeedVR2 连续多部件调用时 DiT/VAE 留在 GPU，跳过上游每次调用后的 CPU 搬移（默认 1；0 恢复上游行为，每件多 ~3.6 GB PCIe 往返与主机内存常驻） |
+| `SEETHROUGH_SEEDVR2_SUBPROCESS` | SeedVR2 超分是否在 spawn 子进程中运行（默认 1 开）。SeedVR2 加载会留下 ~13–15 GB 进程内无法回收的 CUDA/驱动级主机内存、每轮再净涨 ~5.5 GB，子进程退出才由 OS 一次性归还，且子进程崩溃不拖垮 WebUI；设 `0` 回退进程内加载（旧行为，有累积泄漏风险，仅供调试） |
+| `SEETHROUGH_SR_GROUP` | 部件超分是否按「层内并集」进行（默认 0 关，逐部件）。同一层左右拆分出的部件（`-r`/`-l` 后缀，如 `legwear-r/l`）拼进并集画布一次推理再裁回，相邻部件共享同一批超分上下文与 alpha-bleed；并集面积超过各部件面积之和 1.5 倍的分散层（如左右袖）自动回退逐部件。真实任务 A/B（26 部件、2048）：耗时持平、几何逐位一致、接缝侧像素确有变化，但观感未获认可，故默认关闭；设 `1` 启用。`hairf/hairb` 为不同深度层，不受影响 |
+| `SEETHROUGH_WMI_GUARD` | Windows WMI fail-fast（默认 1 开）：本机 WMI 服务挂死时 `platform._wmi_query` 会无限阻塞，`psd_tools`/`numpy.testing` 的导入链恰会经 `platform.machine()` 走到，曾导致 start.bat 前置门（cuda_detect 依赖探测）或首次写 PSD 永久卡死；防护把 WMI 查询替换为立即失败，platform 回退环境变量。设 `0` 关闭（诊断 WMI 用）。WMI 间歇性挂死本身是机器问题，重启机器根治 |
 | `SEETHROUGH_WEBUI` | MCP 目标地址；默认 `http://127.0.0.1:8765` |
 | `SEETHROUGH_MCP_AUTOSTART` | MCP 自动启动；默认开启，仅 `0`、`false`、`False` 关闭 |
 | `SEETHROUGH_PYTHON` | 仅 Windows 启动脚本选择 Python 使用，见下文 |

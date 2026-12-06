@@ -88,6 +88,12 @@ def _pkg_available(name):
     return importlib.util.find_spec(name) is not None
 
 
+def _sr_extra_deps_ready():
+    '''SeedVR2 增量运行依赖(rotary_embedding_torch/psutil)是否已装。'''
+    from seethrough.sr_seedvr2 import SR_EXTRA_DEPS
+    return all(_pkg_available(name) for name in SR_EXTRA_DEPS)
+
+
 @bp.get('/')
 def index():
     # 首屏不等 torch:预热线程还没写好 RECOMMENDATION 时先渲染占位,由前端
@@ -97,18 +103,14 @@ def index():
         rec, hint = {}, '检测环境中…'
     else:
         hint = (f'已按显存 {rec["vram_gb"]}GB 自动选择推荐配置'
-                f'(推理 {rec["resolution"]} / 导出 {rec["export_size"]}'
-                f'{" / NF4" if rec["nf4"] else " / bf16"}),可手动修改')
+                f'(推理 {rec["resolution"]}'
+                f'{" / NF4" if rec["nf4"] else " / bf16"}),可手动修改;导出画布在拆图完成后按需选择')
     image = _default_image()
     initial_image = {'name': image.name, 'url': url_for('web.default_image')} if image else None
-    from seethrough import sr_weights
     return render_template('index.html', rec=rec, rec_hint=hint, default_image=initial_image,
-                           upscaler_available=sr_weights.cugan_available(),
                            resolutions=[(768, '768(快速)'), (1024, '1024'), (1280, '1280(预览)'),
                                         (1536, '1536'), (2048, '2048(最高)')],
-                           exports=[(2048, '2048'), (4096, '4096'), (8192, '8192(超大,需大内存)'),
-                                    (1024, '1024'), (0, '同推理分辨率')],
-                           depths=[(768, '768(默认)'), (512, '512'), (1024, '1024'), (-1, '跟随画布')],
+                           depths=[(768, '768(默认)'), (512, '512'), (1024, '1024'), (-1, '跟随推理分辨率')],
                            sage_state='已装' if _pkg_available('sageattention') else '未装→回退 auto',
                            flash_state='已装' if _pkg_available('flash_attn') else '未装→回退 auto')
 
@@ -172,6 +174,7 @@ def env_status():
         name: bool((model_dir / name).is_dir() and any((model_dir / name).iterdir()))
         for name in names
     }
+    from seethrough import sr_weights
     rec = _recommendation()
     return jsonify(
         python={
@@ -180,6 +183,9 @@ def env_status():
             'venv': sys.prefix != sys.base_prefix,
         },
         cuda=cuda,
+        sr={'cugan': sr_weights.cugan_available(),
+            # SeedVR2 需要权重 + 增量运行依赖(否则 UI 禁用;提示见前端悬停文案)
+            'seedvr2': sr_weights.seedvr2_available() and _sr_extra_deps_ready()},
         model={
             'dir': str(model_dir),
             'origin': origin,
@@ -200,10 +206,55 @@ def state():
 
 @bp.get('/api/job/<jid>')
 def job_detail(jid):
-    job = manager().snapshot(jid, log_lines=60)
+    # log_lines 可调(默认 60;复制日志按钮取 500=日志 deque 上限,即全部)
+    try:
+        log_lines = int(request.args.get('log_lines', 60))
+    except (TypeError, ValueError):
+        log_lines = 60
+    log_lines = min(max(log_lines, 1), 500)
+    job = manager().snapshot(jid, log_lines=log_lines)
     if job is None:
         return jsonify(error='no such job'), 404
     return jsonify(job)
+
+
+@bp.post('/api/job/<jid>/export')
+def job_export(jid):
+    '''拆图完成后按需导出:选择目标画布与超分,产物写回该任务的 out 目录。'''
+    from .deferred import normalize_export_request
+    jobs = manager()
+    if jobs.worker_broken:
+        return jsonify(error=RESTART_HINT, worker_broken=True), 503
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = request.form.to_dict()
+    if not data:
+        return jsonify(error='需要 JSON 或表单参数(src/export_size/upscaler)'), 400
+    src = str(data.get('src') or '').replace('\\', '/').rsplit('/', 1)[-1]
+    try:
+        target, upscaler = normalize_export_request(data.get('export_size'), data.get('upscaler'))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    with jobs.lock:
+        job = jobs.jobs.get(jid)
+    if job is None:
+        return jsonify(error='no such job'), 404
+    if job.get('kind') == 'export' or job.get('status') != 'done':
+        return jsonify(error='任务尚未完成,暂不能导出'), 409
+    if src in ('', '.', '..') or not _path(jid, 'out', 'stage3_parts', src, 'frame.json').is_file():
+        return jsonify(error='该图片不支持按需导出:需新任务完成拆图(旧任务请重跑)'), 404
+    if upscaler != 'off':
+        from seethrough import sr_weights
+        if upscaler == 'cugan' and not sr_weights.cugan_available():
+            return jsonify(error='未下载 Real-CUGAN 权重:运行 download_models 选项 5'), 400
+        if upscaler == 'seedvr2' and not sr_weights.seedvr2_available():
+            return jsonify(error='未下载 SeedVR2 权重:运行 download_models 选项 6/7'), 400
+    try:
+        export_job = jobs.new_export_job(job, src, target, upscaler)
+        jobs.enqueue(export_job)
+    except RuntimeError as error:
+        return jsonify(error=str(error), worker_broken=bool(jobs.worker_broken)), 503
+    return jsonify(id=export_job['id'], parent=jid)
 
 
 @bp.get('/runs/<jid>/<path:rel>')
@@ -238,13 +289,21 @@ def _manifest(jid, srcname, folder):
 @bp.get('/viewer/<jid>/<srcname>')
 def viewer(jid, srcname):
     layers = _manifest(jid, srcname, 'stage1_layers')
+    parts_only = False
     if layers is None:
-        return 'viewer data not found', 404
+        # 超分/重采样部件集(如 sample__2048_seedvr2)没有阶段1图层:
+        # 回退用部件清单,查看器只开部件模式
+        parts = _manifest(jid, srcname, 'stage3_parts')
+        if not parts:
+            return 'viewer data not found', 404
+        layers, parts_only = parts, True
+    parts = layers if parts_only else (_manifest(jid, srcname, 'stage3_parts') or [])
     data = {
         'layers': layers,
         'depths': _manifest(jid, srcname, 'stage2_depths') or [],
-        'parts': _manifest(jid, srcname, 'stage3_parts') or [],
+        'parts': parts,
         'nosr': _manifest(jid, srcname, 'stage3_parts_nosr') or [],
+        'parts_only': parts_only,
         'full': {'tag': '整页重建(参考)',
                  'url': url_for('web.runs_file', jid=jid, rel=f'out/stage1_{srcname}.png')},
     }

@@ -284,7 +284,6 @@ def test_backend_flags_cache_and_metadata_keep_marigold_unchanged(monkeypatch, t
         configure_pipeline=lambda pipe, *args, **kwargs: configs.append((pipe.name, args, kwargs)),
         apply_attention_backend=lambda name: {'backend': name, 'used': 0, 'fallback': 0},
         run_layerdiff=lambda *args, **kwargs: ({}, image),
-        export_resize=lambda layers, fullpage, size: (layers, fullpage),
         run_depth=lambda *args, **kwargs: ({}, {}, None),
         further_extract=lambda *args, **kwargs: {},
     )

@@ -309,7 +309,6 @@ def mock_staged_dependencies(monkeypatch, tmp_path):
         configure_memory_budget=lambda limit_gb=None: None,
         apply_attention_backend=lambda name: {'backend': name, 'used': 0, 'fallback': 0, 'reasons': {}},
         run_layerdiff=lambda *args, **kwargs: ({}, image),
-        export_resize=lambda layers, fullpage, size: (layers, fullpage),
         run_depth=lambda *args, **kwargs: ({}, {}, None),
         further_extract=lambda *args, **kwargs: {},
     )

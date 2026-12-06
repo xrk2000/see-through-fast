@@ -5,8 +5,8 @@ import math
 ATTENTION_BACKENDS = ('auto', 'sdpa_flash', 'sdpa_cudnn', 'sage', 'flash')
 SUBMIT_PARAMETER_SCHEMA = {
     'resolution': {'type': 'integer', 'description': 'Layer inference resolution'},
-    'export_size': {'type': 'integer', 'description': 'PSD canvas size; 0 keeps inference size'},
-    'resolution_depth': {'type': 'integer', 'description': 'Depth inference resolution; omitted=auto by VRAM (512/768 tiers), -1 matches canvas'},
+    'resolution_depth': {'type': 'integer', 'description': 'Depth inference resolution; omitted=auto by VRAM (512/768 tiers), -1 matches inference resolution'},
+    'export_size': {'type': 'integer', 'description': 'One-shot PSD canvas size (CLI only; 0 keeps inference size). Web/MCP default to inference size and export on demand after extraction'},
     'steps': {'type': 'integer', 'minimum': 1},
     'depth_steps': {'type': 'integer', 'minimum': -1},
     'seed': {'type': 'integer'},
@@ -18,7 +18,11 @@ SUBMIT_PARAMETER_SCHEMA = {
     'tblr_split': {'type': 'boolean', 'description': 'Legacy: enables both left/right and hair front/back splits'},
     'lr_split': {'type': 'boolean', 'description': 'Split arms, legs, footwear, eyes, brows and ears into left/right parts'},
     'hair_split': {'type': 'boolean', 'description': 'Split hair into front/back parts (LaMa inpainting)'},
-    'upscaler': {'type': 'boolean', 'description': 'Real-CUGAN conservative 4x export upscaling (weights downloaded separately; default off)'},
+    'upscaler': {'type': 'string', 'enum': ['off', 'cugan', 'seedvr2'],
+                 'description': 'One-shot export upscaler (CLI only; Web/MCP default off and '
+                                'pick the upscaler per on-demand export after extraction): '
+                                'off=none; cugan=Real-CUGAN conservative 4x; '
+                                'seedvr2=SeedVR2-3B one-step diffusion (weights downloaded separately)'},
     'no_stage_offload': {'type': 'boolean'},
     'group_offload': {'type': 'boolean'},
     'group_offload_blocks': {'type': 'integer', 'minimum': 1},
@@ -41,7 +45,7 @@ class InferenceConfig:
     tblr_split: bool = False
     lr_split: bool = False
     hair_split: bool = False
-    upscaler: bool = False
+    upscaler: str = 'off'
     decode_batch: int = 1
     attention: str = 'auto'
     group_offload: bool = False
@@ -198,7 +202,7 @@ def normalize_web_config(form):
         raise ValueError('显存预算必须为非负有限数（留空自动，0 不限）')
     cfg = {
         'resolution': _round_int(form.get('resolution', 2048), 2048, 256, 4096, 64),
-        'export_size': _round_int(form.get('export_size', 2048), 2048, 0, 8192, 64),
+        'export_size': _round_int(form.get('export_size', 0), 0, 0, 8192, 64),
         'resolution_depth': _round_int(form.get('resolution_depth', 768), 768, 256, 4096, 64),
         'steps': _round_int(form.get('steps', 30), 30, 1, 200),
         'depth_steps': _round_int(form.get('depth_steps', -1), -1, -1, 100),
@@ -208,8 +212,18 @@ def normalize_web_config(form):
         'activation_chunk_size': chunk, 'vram_limit_gb': budget,
     }
     for name in ('nf4', 'low_vram', 'vae_on_cpu', 'frame_microbatch', 'tblr_split', 'lr_split', 'hair_split',
-                 'no_stage_offload', 'group_offload', 'compile', 'vram_trace', 'upscaler'):
+                 'no_stage_offload', 'group_offload', 'compile', 'vram_trace'):
         cfg[name] = form.get(name) == '1'
+    # 超分开关(一次性导出,兼容 API 客户端显式传参;WebUI 表单不再提供,
+    # 拆图后由按需导出选择):枚举 off/cugan/seedvr2;兼容旧 bool/'1'/'0' 表单值(True→cugan)
+    up = form.get('upscaler', 'off')
+    if isinstance(up, bool):
+        up = 'cugan' if up else 'off'
+    up = str(up).strip().lower()
+    up = {'true': 'cugan', 'false': 'off', '1': 'cugan', '0': 'off', '': 'off'}.get(up, up)
+    if up not in ('off', 'cugan', 'seedvr2'):
+        raise ValueError('未知的超分模型(off/cugan/seedvr2)')
+    cfg['upscaler'] = up
     if cfg['attention'] not in ATTENTION_BACKENDS:
         raise ValueError('未知的注意力后端')
     if cfg['depth_steps'] == 0:

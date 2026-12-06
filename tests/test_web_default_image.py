@@ -65,7 +65,7 @@ def test_only_configured_file_is_exposed_and_path_query_cannot_override(tmp_path
     html = client.get('/').get_data(as_text=True)
     assert str(tmp_path) not in html
     assert '<option value="1536" selected>' in html
-    assert '<option value="2048" selected>' in html
+    assert 'id="export_size"' not in html and 'id="upscaler"' not in html
     assert 'id="nf4" checked' in html
     assert not app.extensions['seethrough_jobs'].runs_dir.exists()
     image.unlink()

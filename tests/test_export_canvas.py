@@ -84,15 +84,28 @@ def test_normalize_web_config_allows_8192_and_rounds_down():
     assert normalize_web_config({'export_size': '0'})['export_size'] == 0
 
 
-def test_index_page_offers_large_export_options():
-    import tempfile
+def test_export_options_live_in_main_page_not_submit_form(tmp_path):
+    # 提交表单不再含导出画布/超分;超分入口是主页项目行的独立按钮,
+    # 查看器不再有按需导出面板
     from seethrough.web import create_app
-    app = create_app({'testing': True, 'project_root': tempfile.mkdtemp(),
-                      'recommendation': {'vram_gb': 16, 'nf4': True, 'resolution': 1536, 'export_size': 2048}})
-    html = app.test_client().get('/').get_data(as_text=True)
+    app = create_app({'testing': True, 'project_root': str(tmp_path),
+                      'recommendation': {'vram_gb': 16, 'nf4': True, 'resolution': 1536}})
+    client = app.test_client()
+    main = client.get('/').get_data(as_text=True)
+    assert 'id="export_size"' not in main and 'id="upscaler"' not in main
+    js = client.get('/static/index.js').get_data(as_text=True)
     for value in ('2048', '4096', '8192', '1024'):
-        assert f'<option value="{value}"' in html
-    assert '<option value="2048" selected>' in html
+        assert f'<option value="{value}"' in js
+    # value=0 与「同推理分辨率」标签同在(选项带 selected 恢复属性,非完整字面量)
+    assert '<option value="0"' in js and '同推理分辨率</option>' in js
+    # 超分控件选择持久化:selState 记录变更、重建时按 selected 恢复
+    assert 'selState' in js and "data-role" in js and '?\' selected\'' in js
+    assert 'data-export' in js and '>超分</button>' in js
+    with app.test_request_context('/viewer/jid/src'):
+        html = app.jinja_env.get_template('viewer.html').render(
+            title='t', viewer_data={'layers': [], 'depths': [], 'parts': [], 'nosr': [],
+                                    'full': {}})
+    assert '按需导出' not in html and 'expsize' not in html and 'expgo' not in html
 
 
 def psd_header(height, width):

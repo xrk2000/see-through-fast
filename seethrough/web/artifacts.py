@@ -40,6 +40,7 @@ def stage_preview_layers(job, layers, fullpage, srcname):
     prev_name = f'stage1_{srcname}.png'
     prev.save(osp.join(job['dir'], 'out', prev_name))
     entry = {'name': f'{srcname} · 阶段1 整页重建 + 图层({len(thumbs)})',
+             'src': srcname,
              'preview': f'/runs/{job["id"]}/out/{prev_name}',
              'viewer': f'/viewer/{job["id"]}/{srcname}'}
     if thumbs:
@@ -89,6 +90,7 @@ def stage_preview_depth(job, depths, srcname):
     name = f'stage2_{srcname}.png'
     sheet.save(osp.join(job['dir'], 'out', name))
     return {'name': f'{srcname} · 阶段2 深度({len(thumbs)})',
+            'src': srcname,
             'preview': f'/runs/{job["id"]}/out/{name}',
             'viewer': f'/viewer/{job["id"]}/{srcname}#depth',
             'vlabel': '深度对照'}
@@ -110,13 +112,16 @@ def stage_preview_hair(job, hair, srcname):
     name = f'stage3_{srcname}_hair.png'
     prev.save(osp.join(job['dir'], 'out', name))
     return {'name': f'{srcname} · 头发前后拆分(hairb/hairf)',
+            'src': srcname,
             'preview': f'/runs/{job["id"]}/out/{name}'}
 
 
-def stage_preview_parts(job, zparts, srcname, subdir='stage3_parts'):
+def stage_preview_parts(job, zparts, srcname, subdir='stage3_parts', frame=None):
     '''阶段 3 子产物:最终 z 序部件落盘(RGBA + 自身深度)+ manifest + z 序清单
     仅落盘供部件查看器使用,不单独生成结果条目(z 序清单随盘保留,前端不展示)
-    subdir='stage3_parts_nosr' 时落盘 SR 对比用的 before(Lanczos4)部件集'''
+    subdir='stage3_parts_nosr' 时落盘 SR 对比用的 before(Lanczos4)部件集
+    frame=(src_h, src_w) 时另写 frame.json:推理画布尺寸,按需导出(deferred)
+    读取;旧任务无此文件,不提供按需导出入口'''
     if not zparts:
         return None
     pdir = osp.join(job['dir'], 'out', subdir, srcname)
@@ -136,6 +141,9 @@ def stage_preview_parts(job, zparts, srcname, subdir='stage3_parts'):
         zlines.append(f"{i:02d}  {p['tag']:<14} median={p['median']:.3f}  xyxy={p['xyxy']}")
     with open(osp.join(pdir, 'manifest.json'), 'w', encoding='utf-8') as f:
         json.dump(manifest, f, ensure_ascii=False)
+    if frame is not None and subdir == 'stage3_parts':
+        with open(osp.join(pdir, 'frame.json'), 'w', encoding='utf-8') as f:
+            json.dump([int(frame[0]), int(frame[1])], f)
     ztxt = f'stage3_{srcname}_zorder.txt' if subdir == 'stage3_parts' \
         else f'stage3_{srcname}_nosr_zorder.txt'
     with open(osp.join(job['dir'], 'out', ztxt), 'w', encoding='utf-8') as f:

@@ -171,18 +171,160 @@ def test_index_page_split_flags_in_main_panel_and_resolution_options(app):
     assert 'RES_STEP=128' in js and 'res_up' in js
 
 
-def test_index_upscaler_checkbox_requires_downloaded_weights(app, monkeypatch):
+def test_export_upscaler_options_gate_on_weights(app, monkeypatch):
+    # 提交表单不再含导出画布/超分;超分是主页项目行的独立按钮(画布/模型下拉),
+    # 查看器不再有按需导出面板;权重可用性由导出 API 服务端兜底
+    folder = legacy_artifacts(app)
+    manager = app.extensions['seethrough_jobs']
+    manager.jobs['old-job'] = {'id': 'old-job', 'status': 'done', 'results': [], 'log': [],
+                               'dir': str(folder.parent)}
+    (folder/'stage3_parts'/'sample'/'frame.json').write_text('[1280, 1280]', encoding='utf-8')
     monkeypatch.setattr('seethrough.sr_weights.cugan_available', lambda: False)
-    html = app.test_client().get('/').get_data(as_text=True)
-    main, _ = html.split('<details>', 1)
-    assert 'id="upscaler"' in main
-    assert 'disabled' in main.split('id="upscaler"', 1)[1][:200], '未下载权重时复选框禁用'
-    monkeypatch.setattr('seethrough.sr_weights.cugan_available', lambda: True)
-    html = app.test_client().get('/').get_data(as_text=True)
-    seg = html.split('id="upscaler"', 1)[1][:200]
-    assert 'disabled' not in seg
-    js = app.test_client().get('/static/index.js').get_data(as_text=True)
-    assert "'upscaler'" in js, '提交表单带上超分开关'
+    monkeypatch.setattr('seethrough.sr_weights.seedvr2_available', lambda: False)
+    client = app.test_client()
+    main = client.get('/').get_data(as_text=True)
+    assert 'id="export_size"' not in main and 'id="upscaler"' not in main
+    js = client.get('/static/index.js').get_data(as_text=True)
+    assert 'data-role="size"' in js and 'data-role="sr"' in js, '主页项目行保留画布/超分下拉'
+    assert 'data-export' in js and 'data-download' in js, '超分与下载按钮分离'
+    vjs = client.get('/static/viewer.js').get_data(as_text=True)
+    assert 'EXPORT.upscales' not in vjs, '查看器不再有按需导出面板'
+    response = client.post('/api/job/old-job/export',
+                           json={'src': 'sample', 'export_size': 2048, 'upscaler': 'cugan'})
+    assert response.status_code == 400 and 'CUGAN' in response.get_json()['error']
+    monkeypatch.setattr('seethrough.sr_weights.seedvr2_available', lambda: True)
+    response = client.post('/api/job/old-job/export',
+                           json={'src': 'sample', 'export_size': 2048, 'upscaler': 'seedvr2'})
+    assert response.status_code == 200, response.get_data(as_text=True)
+    export_id = response.get_json()['id']
+    assert manager.jobs[export_id]['kind'] == 'export' and manager.jobs[export_id]['status'] == 'queued'
+
+
+def test_export_run_backfills_parent_sr_and_links_sr_viewer(app):
+    '''重采样导出完成:Lanczos 放大(无模型)→ 部件集落盘 + 父任务 sr 摘要回填 +
+    导出任务结果挂 SR 部件查看器;SR 部件集可经 parts_only 回退直接打开。'''
+    import numpy as np
+    from PIL import Image
+    folder = legacy_artifacts(app)
+    manager = app.extensions['seethrough_jobs']
+    parts = folder/'stage3_parts'/'sample'
+    (parts/'frame.json').write_text('[8, 8]', encoding='utf-8')
+    for i, (fname, dname) in enumerate((('00_back.png', '00_depth.png'),
+                                        ('01_front.png', '01_depth.png'))):
+        img = np.zeros((2, 2, 4), np.uint8)
+        img[..., :3] = 120 + 60 * i
+        img[..., 3] = 255
+        Image.fromarray(img, 'RGBA').save(parts/fname)
+        Image.fromarray(np.full((2, 2), 50 * i, np.uint8), 'L').save(parts/dname)
+    manager.jobs['old-job'] = {'id': 'old-job', 'status': 'done', 'results': [],
+                               'log': [], 'dir': str(folder.parent)}
+    exp = manager.new_export_job(manager.jobs['old-job'], 'sample', 64, 'off')
+    manager.jobs[exp['id']] = exp
+    manager._run_export(exp)
+    assert exp['status'] == 'done', exp.get('error')
+    # 父任务回填:下载按钮与对比条的数据源
+    sr = manager.jobs['old-job']['sr']['sample']
+    assert sr['size'] == 64 and sr['upscaler'] == 'off' and sr['label'] == 'Lanczos4'
+    assert sr['parts'] == 'sample__64'
+    assert sr['psd'] == '/runs/old-job/out/sample_64.psd'
+    assert sr['viewer'] == '/viewer/old-job/sample__64#parts'
+    assert sr['preview'] == '/runs/old-job/out/preview_sample_64.png'
+    assert any('超分完成' in line for line in manager.jobs['old-job']['log'])
+    assert any('开始超分' in line for line in manager.jobs['old-job']['log'])
+    # 导出任务自身结果:挂 SR 部件查看器链接
+    item = next(r for r in exp['results'] if r.get('psd'))
+    assert item['viewer'] == '/viewer/old-job/sample__64#parts'
+    assert item['vlabel'] == 'SR 部件查看器'
+    # 部件集落盘且带 frame.json(支持链式再导出)
+    sr_parts = folder/'stage3_parts'/'sample__64'
+    assert (sr_parts/'manifest.json').is_file() and (sr_parts/'frame.json').is_file()
+    # SR 部件集查看器:parts_only 回退,layers 即部件清单,无阶段1图层选项
+    html = app.test_client().get('/viewer/old-job/sample__64').get_data(as_text=True)
+    start = html.index('<script id="viewer-data" type="application/json">')
+    data = json.loads(html[start:].split('>', 1)[1].split('</script>', 1)[0])
+    assert data['parts_only'] is True
+    assert [p['tag'] for p in data['layers']] == ['back', 'front']
+    assert '<option value="L"' not in html
+
+
+def test_viewer_missing_all_manifests_404(app):
+    manager = app.extensions['seethrough_jobs']
+    manager.jobs['ghost'] = {'id': 'ghost', 'status': 'done', 'results': [],
+                             'log': [], 'dir': str(manager.runs_dir/'ghost')}
+    assert app.test_client().get('/viewer/ghost/nothing').status_code == 404
+
+
+def test_export_part_progress_updates_and_worker_log_goes_to_parent(app, monkeypatch):
+    '''超分(第四阶段)进度:部件 i/n 映射为真实进度(非按次数饱和);
+    SeedVR2 子进程日志行经 log_cb 写入父任务日志(带 [seedvr2] 前缀)。'''
+    import numpy as np
+    from PIL import Image
+    folder = legacy_artifacts(app)
+    manager = app.extensions['seethrough_jobs']
+    parts = folder/'stage3_parts'/'sample'
+    (parts/'frame.json').write_text('[8, 8]', encoding='utf-8')
+    for i, (fname, dname) in enumerate((('00_back.png', '00_depth.png'),
+                                        ('01_front.png', '01_depth.png'))):
+        img = np.zeros((2, 2, 4), np.uint8)
+        img[..., :3] = 120 + 60 * i
+        img[..., 3] = 255
+        Image.fromarray(img, 'RGBA').save(parts/fname)
+        Image.fromarray(np.full((2, 2), 50 * i, np.uint8), 'L').save(parts/dname)
+    manager.jobs['old-job'] = {'id': 'old-job', 'status': 'done', 'results': [],
+                               'log': [], 'dir': str(folder.parent)}
+
+    def fake_load(upscaler, model_dir=None, log_cb=None):
+        assert upscaler == 'seedvr2'
+        if log_cb is not None:
+            log_cb('Loading model_weight: 3b_fp8')
+            log_cb('fake ready')
+        return (lambda ext, size: np.full((size[0], size[1], 3), 0.5, np.float32)), \
+            None, 'SeedVR2-3B'
+
+    monkeypatch.setattr('seethrough.sr_common.load_export_upscaler', fake_load)
+    updates = []
+    original_update = manager._update
+    monkeypatch.setattr(manager, '_update',
+                        lambda job, **kw: (updates.append(kw), original_update(job, **kw)) and None)
+    exp = manager.new_export_job(manager.jobs['old-job'], 'sample', 64, 'seedvr2')
+    manager.jobs[exp['id']] = exp
+    manager._run_export(exp)
+    assert exp['status'] == 'done', exp.get('error')
+    # 部件进度:两个部件(均有 alpha)各一条,进度按 i/n 递增而非按次数饱和
+    part_updates = [u for u in updates if str(u.get('stage', '')).startswith('超分 · 部件 ')]
+    assert [u['stage'] for u in part_updates] == ['超分 · 部件 1/2', '超分 · 部件 2/2']
+    assert part_updates[0]['progress'] < part_updates[1]['progress'] <= 85
+    # 子进程日志行写入父任务日志
+    parent_log = manager.jobs['old-job']['log']
+    assert any('[seedvr2] Loading model_weight: 3b_fp8' in line for line in parent_log)
+    assert any('[seedvr2] fake ready' in line for line in parent_log)
+    # /api/job 的 log_lines 参数(复制日志按钮取完整日志)
+    client = app.test_client()
+    data = client.get('/api/job/old-job?log_lines=2').get_json()
+    assert len(data['log_tail']) == 2
+    data = client.get('/api/job/old-job?log_lines=0').get_json()   # 越界下限收敛到 1
+    assert len(data['log_tail']) == 1
+    data = client.get('/api/job/old-job?log_lines=abc').get_json()  # 非法回退默认 60
+    assert len(data['log_tail']) == len(parent_log)
+    data = client.get('/api/job/old-job').get_json()
+    assert data['log_tail'] == list(parent_log)[-60:]
+
+
+def test_export_error_logs_to_parent(app):
+    '''超分(第四阶段)失败:导出任务转 error,失败信息写入父任务日志
+    (导出任务本身不在 WebUI 列表显示,父任务卡经 srJobs 展示错误)'''
+    folder = legacy_artifacts(app)
+    manager = app.extensions['seethrough_jobs']
+    (folder/'stage3_parts'/'sample'/'frame.json').write_text('[8, 8]', encoding='utf-8')
+    # 清单引用的部件 PNG 未落盘:load_parts 报错
+    manager.jobs['old-job'] = {'id': 'old-job', 'status': 'done', 'results': [],
+                               'log': [], 'dir': str(folder.parent)}
+    exp = manager.new_export_job(manager.jobs['old-job'], 'sample', 64, 'off')
+    manager.jobs[exp['id']] = exp
+    manager._run_export(exp)
+    assert exp['status'] == 'error' and exp['error']
+    assert any('超分失败' in line for line in manager.jobs['old-job']['log'])
+    assert 'sr' not in manager.jobs['old-job'], '失败不回填 sr'
 
 
 def test_viewer_nosr_manifest_exposed_for_sr_compare(app):
@@ -523,6 +665,8 @@ def test_api_env_reports_python_cuda_and_model_state(app, tmp_path, monkeypatch)
     assert model['recommended_nf4'] is True  # REC fixture: nf4
     assert model['source'] == 'auto'
     assert model['dir'] == str(model_root)
+    # 超分权重可用性(项目行导出控件用):模型根下无 realcugan/seedvr2 → 均不可用
+    assert data['sr'] == {'cugan': False, 'seedvr2': False}
 
 
 def test_api_env_reports_missing_model_repos(app, tmp_path, monkeypatch):
@@ -530,6 +674,21 @@ def test_api_env_reports_missing_model_repos(app, tmp_path, monkeypatch):
     model = app.test_client().get('/api/env').get_json()['model']
     assert model['nf4_ready'] is False and model['bf16_ready'] is False
     assert all(v is False for v in model['repos'].values())
+
+
+def test_api_env_seedvr2_requires_extra_deps(app, tmp_path, monkeypatch):
+    '''SeedVR2 可用性 = 权重 AND 增量运行依赖(缺依赖时 UI 禁用)。'''
+    monkeypatch.setenv('SEETHROUGH_MODEL_DIR', str(tmp_path / 'empty'))
+    from seethrough.web import routes as web_routes
+
+    monkeypatch.setattr('seethrough.sr_weights.seedvr2_available', lambda: True)
+    monkeypatch.setattr(web_routes, '_sr_extra_deps_ready', lambda: False)
+    assert web_routes._sr_extra_deps_ready() is False
+    data = app.test_client().get('/api/env').get_json()
+    assert data['sr']['seedvr2'] is False, '权重齐但缺运行依赖:仍不可用'
+    monkeypatch.setattr(web_routes, '_sr_extra_deps_ready', lambda: True)
+    data = app.test_client().get('/api/env').get_json()
+    assert data['sr']['seedvr2'] is True, '权重 + 依赖齐:可用'
 
 
 def test_examples_route_serves_repo_examples_and_rejects_traversal(app, tmp_path):

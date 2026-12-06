@@ -86,12 +86,13 @@ Web 使用一个队列和工作线程串行执行任务，模型在任务运行�
 | GET | `/api/default-image` | 运营者配置的图片；未配置或文件无效为 404 |
 | GET | `/examples/<name>` | 仓库 `examples/` 官方示例图；不存在或越界为 404 |
 | GET | `/api/recommend` | `{vram_gb, nf4, resolution, export_size, resolution_depth}`；直接返回硬件探测结果，不做 NF4 兼容性修正 |
-| GET | `/api/env` | 环境自检：`{python:{executable,version,venv}, cuda:{available,gpu,torch,error}, model:{dir,origin,source,repos,nf4_ready,bf16_ready,recommended_nf4}}`；只检查不下载 |
+| GET | `/api/env` | 环境自检：`{python:{executable,version,venv}, cuda:{available,gpu,torch,error}, sr:{cugan,seedvr2}, model:{dir,origin,source,repos,nf4_ready,bf16_ready,recommended_nf4}}`；只检查不下载；`sr` 为超分权重可用性（轻量存在性检查，供按需导出控件禁用缺权重选项） |
 | POST | `/api/submit` | multipart 上传，成功为 `{"id":"任务ID"}`，状态码 200 |
+| POST | `/api/job/<jid>/export` | 拆图完成后按需超分/导出 PSD（原任务第四阶段）：JSON 或表单字段 `src`（图片 stem，缺省取第一张）、`export_size`（`0` = 同推理分辨率；其余为 64 的倍数、最大 8192）、`upscaler`（off/cugan/seedvr2）；导出任务入同一队列，返回 `{"id":"导出任务ID","parent":jid}`。该任务只是队列串行的内部载体，**WebUI 任务列表不显示**，进度/错误写入父任务日志并由父任务卡项目行展示；MCP 仍可用返回 id 经 `status`/`wait` 跟踪。真实重采样时另写超分部件集（`out/stage3_parts/<src>__<尺寸>[_<超分>]/`）并把摘要回填父任务 `sr` 字段；超分部件集可经查看器打开（`parts_only` 回退） |
 | GET | `/api/state` | `{"jobs":[],"worker_broken":false,"worker_error":""}` |
 | GET | `/api/job/<jid>` | 单个任务对象；不存在为 404 JSON 错误 |
 | GET | `/runs/<jid>/<path:rel>` | 任务目录中的既有文件，通常使用 `out/...`；不存在为 404 |
-| GET | `/viewer/<jid>/<srcname>` | 图层查看器；`srcname` 为不含扩展名的图片名 |
+| GET | `/viewer/<jid>/<srcname>` | 图层查看器；`srcname` 为不含扩展名的图片名。超分部件集（如 `sample__2048_seedvr2`）无阶段1图层时回退为部件模式（数据带 `parts_only: true`）；两者皆无为 404 |
 | POST | `/viewer/<jid>/<srcname>/reorder` | 用已导出部件重排生成 PSD 与预览，不运行推理；`save` 为真时写回原项目 |
 | GET | `/api/project/<jid>` | 下载任务项目文件 `.stpx`（zip 容器）；任务目录不存在为 404 |
 | POST | `/api/import` | multipart 字段 `project` 上传 `.stpx` / `.zip`，恢复为已完成任务 |
@@ -103,7 +104,7 @@ Web 使用一个队列和工作线程串行执行任务，模型在任务运行�
 下例显式提供三个关键参数，避免依赖固定默认值。Windows 可将 `curl` 改为 `curl.exe`：
 
 ```sh
-curl -F "files=@input.png" -F "nf4=1" -F "resolution=1280" -F "export_size=2048" -F "low_vram=1" -F "frame_microbatch=0" -F "vae_on_cpu=0" http://127.0.0.1:8765/api/submit
+curl -F "files=@input.png" -F "nf4=1" -F "resolution=1280" -F "low_vram=1" -F "frame_microbatch=0" -F "vae_on_cpu=0" http://127.0.0.1:8765/api/submit
 ```
 
 完整字段、整数取整与裁剪、布尔字符串、冲突规则见[配置参考](configuration.md#http-与-mcp-参数转换)。错误通常为 `{"error":"说明"}`：提交参数、上传扩展名或保存失败为 400；工作线程损坏或队列关闭为 503，并带 `worker_broken`。普通 OOM 后可以继续提交；CUDA 上下文损坏时须重启服务。
@@ -116,6 +117,7 @@ curl -F "files=@input.png" -F "nf4=1" -F "resolution=1280" -F "export_size=2048"
 | `cfg` / `files` | HTTP 归一化后的请求配置 / 上传文件名数组；`cfg` 不保证等于引擎最终生效配置 |
 | `stage` / `progress` | 人类可读阶段文字 / 0–100 的进度；不要解析阶段文字判断终态 |
 | `results` | 中间预览和最终结果的混合数组 |
+| `sr` | 按需超分摘要（仅完成过重采样导出的任务）：`{<图片 stem>: {src,size,upscaler,label,parts,psd,viewer,preview?,depth?,seconds,t}}`；`psd` 为主页「下载 PSD」的数据源，`preview` 为前后对比条的数据源（新标签页直接打开图片），`viewer` 为超分部件查看器（对比条不再链接，供手动/MCP 使用），URL 按父任务 ID 前缀 |
 | `log_tail` | `/api/state` 最多 40 行，单任务接口最多 60 行 |
 | `dir` | 服务端任务目录 |
 | `t0` / `t1` | 开始 / 结束时间，Unix 秒；尚未发生时为 `null` |
@@ -203,9 +205,10 @@ MCP 的 stdout 是按行 JSON-RPC 协议流，启动时不会输出普通日志�
 | `status` | `job_id` | `{id, status, progress, stage, files, error, memory, results}` |
 | `wait` | `job_id`；`timeout_s=900`，`poll_s=3`（最小 1 秒） | 正常返回 status 字段并增加 `seconds`；超时返回 `{job_id,status:"timeout",progress,stage,note}` |
 | `jobs` | `limit=10`，建议正整数 | `{jobs:[摘要]}`，每个摘要的结果仅含 `name` |
+| `export` | `job_id`；`src` 缺省取第一张图；`export_size=2048`（64 的倍数，最大 8192）；`upscaler=off`/`cugan`/`seedvr2` | `{export_job_id, job_id, src, note}`；用 `wait`/`status` 跟踪导出任务，产物写回原任务 `out/` |
 | `artifacts` | `job_id` | 完成时 `{job_id,artifacts:[...]}`；否则返回状态和说明 |
 
-**`submit` 仅在 `nf4`、`resolution`、`export_size`、`resolution_depth` 四项全部未指定时查询推荐。** 显式指定任意一项，包括 `nf4=false` 或 `export_size=0`，都会关闭此次自动补齐，其余项采用 HTTP 默认值。
+**`submit` 仅在 `nf4`、`resolution`、`resolution_depth` 全部未指定时查询推荐。** 显式指定任意一项都会关闭此次自动补齐，其余项采用 HTTP 默认值。导出画布与超分不在 `submit` 参数中，拆图完成后用 `export` 工具按需导出（见[配置参考 · 按需导出](configuration.md#按需导出拆图后选择画布与超分)）。
 
 当前 `wait` 仅对 `running` 持续轮询；遇到 `queued` 会提前退出，随后因空时间戳报工具错误。可靠的调用方应使用 `status` 轮询 `queued` / `running` 直到终态。`timeout_s=0`、`poll_s=0` 会恢复默认值。
 
@@ -217,7 +220,7 @@ MCP 的 stdout 是按行 JSON-RPC 协议流，启动时不会输出普通日志�
 
 | 产物 | 内容 |
 |---|---|
-| `<name>.psd` / `<name>_depth.psd` | 彩色部件 / 部件深度，按深度中位数由远到近排序 |
+| `<name>.psd` / `<name>_depth.psd` | 彩色部件 / 部件深度，图层顺序 = 项目当前 z 序（默认按深度中位数远→近；查看器「保存」后为用户调整的顺序，超分/再导出沿用） |
 | `<name>.psd.json` | `{parts, frame_size}`；`parts` 按 tag 索引，`frame_size` 为 `[高,宽]` |
 | `<name>_memory.json` | 每图显存诊断；异常时也会尽力写入 |
 | `results.json` | 仅 CLI `--json` 的批次汇总 |

@@ -5,8 +5,8 @@
 <header><b>{{ title }}</b><a href="/">← 返回 WebUI</a>
   <div class="tools">
     <select id="vset">
-      <option value="L" selected>阶段1 图层(插入序)</option>
-      <option value="P">拆分部件(z 序)</option>
+      {% if not viewer_data['parts_only'] %}<option value="L" selected>阶段1 图层(插入序)</option>{% endif %}
+      <option value="P"{% if viewer_data['parts_only'] %} selected{% endif %}>拆分部件(z 序)</option>
     </select>
     <select id="mode">
       <option value="ovl" selected>叠加模式(图层合成)</option>
@@ -17,7 +17,7 @@
       <select id="ddisp">
         <option value="raw" selected>原始灰度</option>
         <option value="stretch">拉伸</option>
-        <option value="viridis">伪彩（Viridis）</option>
+        <option value="plasma">伪彩（Plasma 近暖远蓝）</option>
       </select>
     </span>
     <button id="exportpsd" hidden title="按当前左栏顺序(顶=最近)重新导出 PSD">导出调整后 PSD</button>
