@@ -14,9 +14,22 @@
 """
 import importlib
 import json
+import platform
 import re
 import subprocess
 import sys
+
+# Windows WMI fail-fast:WMI 服务挂死时导入链(numpy.testing 经 platform.machine()
+# -> _wmi_query)会无限阻塞,start.bat 门禁卡死;查询失败 platform 自动回退环境
+# 变量,不影响 machine() 结果。SEETHROUGH_WMI_GUARD=0 可关闭(诊断 WMI 用)。
+import os as _os
+
+if _os.name == 'nt' and _os.environ.get('SEETHROUGH_WMI_GUARD', '1') != '0' \
+        and hasattr(platform, '_wmi_query'):
+    def _wmi_query_fail_fast(*_a, **_k):
+        raise OSError('WMI disabled by cuda_detect fail-fast guard')
+
+    platform._wmi_query = _wmi_query_fail_fast
 
 # torch 2.10.0 在三个索引均有 Windows 轮子;torchvision 0.25.0 与之配套
 TORCH = '2.10.0'
