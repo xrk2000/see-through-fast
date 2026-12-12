@@ -18,4 +18,4 @@ if os.name == 'nt' and os.environ.get('SEETHROUGH_WMI_GUARD', '1') != '0' \
 
     platform._wmi_query = _wmi_query_fail_fast
 
-__version__ = '1.2.0'
+__version__ = '1.2.1'
