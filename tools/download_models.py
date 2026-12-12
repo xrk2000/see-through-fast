@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from seethrough.lama_weights import (LAMA_SHA256, download_lama, lama_legacy_target, lama_target,
                                      lama_url, valid_lama_file)
+from seethrough.model_store import REPO_IDS, prune_mismatched, repo_status
 from seethrough.sr_weights import (CUGAN_SHA256, SEEDVR2_DIT_FILES, SEEDVR2_VAE, download_cugan,
                                    download_seedvr2, cugan_target, valid_cugan_file, valid_seedvr2_file)
 
@@ -32,9 +33,6 @@ REPO_SETS = {
     'bf16': ('seethroughv0.0.2_layerdiff3d', 'seethroughv0.0.1_marigold'),
 }
 REPO_SETS['both'] = REPO_SETS['bf16'] + REPO_SETS['nf4']
-
-def _repo_dirs(model_dir, names):
-    return [Path(model_dir) / n for n in names]
 
 
 def dir_size_gb(path):
@@ -45,8 +43,12 @@ def dir_size_gb(path):
 def plan(model_dir, repo_names, with_lama, with_sr=False, with_seedvr2=None):
     '''返回 [(动作, 目标路径, 说明)] 列表,供执行与 dry-run 展示。'''
     actions = []
-    for local in _repo_dirs(model_dir, repo_names):
-        if local.is_dir() and any(local.iterdir()):
+    for name in repo_names:
+        local = Path(model_dir) / name
+        status, bad = repo_status(local, name)
+        if status == 'incomplete':
+            actions.append(('repo', local, f'不完整(缺/损 {len(bad)} 个文件,如 {bad[:2]}),续传补齐'))
+        elif status == 'ok' or (status == 'unknown' and local.is_dir() and any(local.iterdir())):
             actions.append(('skip', local, f'已存在,跳过({dir_size_gb(local):.1f} GB)'))
         else:
             actions.append(('repo', local, 'ModelScope 下载'))
@@ -80,13 +82,15 @@ def plan(model_dir, repo_names, with_lama, with_sr=False, with_seedvr2=None):
 
 
 def download_repo(name, local_dir, source='modelscope'):
-    from seethrough.model_store import REPO_IDS
     try:
         from modelscope import snapshot_download
     except ImportError:
         print(f'错误: 未安装 modelscope 包(先运行 install_env.bat,或手动: pip install modelscope)',
               file=sys.stderr)
         sys.exit(1)
+    removed = prune_mismatched(local_dir, name)
+    if removed:
+        print(f'  清除 {len(removed)} 个大小不符的文件后重新下载(如 {removed[:3]}) ...')
     repo_id = REPO_IDS[source][name]
     print(f'  下载 {repo_id} -> {local_dir} (可中断,重跑续下) ...')
     snapshot_download(repo_id, local_dir=str(local_dir))

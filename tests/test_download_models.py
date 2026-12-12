@@ -80,16 +80,22 @@ def test_main_migrates_legacy_lama_to_model_dir(tmp_path, monkeypatch, capsys):
 
 def test_plan_skips_existing_repos_and_lama(tmp_path, monkeypatch):
     from tools import download_models as dm
+    from seethrough import model_store as ms
+    monkeypatch.setattr(ms, '_REPO_MANIFESTS', {
+        'seethroughv0.0.2_layerdiff3d_nf4': {'model_index.json': 4, 'unet.safetensors': 2},
+    })
     monkeypatch.setattr(dm, 'lama_target', lambda *a, **k: tmp_path / 'lama.ckpt')
     monkeypatch.setattr('seethrough.lama_weights.LAMA_SHA256', hashlib.sha256(b'x').hexdigest())
     (tmp_path / 'lama.ckpt').write_bytes(b'x')
     model_dir = tmp_path / 'models'
-    (model_dir / 'seethroughv0.0.2_layerdiff3d_nf4').mkdir(parents=True)
-    (model_dir / 'seethroughv0.0.2_layerdiff3d_nf4' / 'unet.safetensors').write_bytes(b'w')
+    repo = model_dir / 'seethroughv0.0.2_layerdiff3d_nf4'
+    repo.mkdir(parents=True)
+    (repo / 'model_index.json').write_bytes(b'wwww')
+    (repo / 'unet.safetensors').write_bytes(b'ww')
 
     actions = dm.plan(str(model_dir), dm.REPO_SETS['nf4'], with_lama=True)
     kinds = {a[0] for a in actions}
-    assert ('skip', model_dir / 'seethroughv0.0.2_layerdiff3d_nf4') in [(a[0], a[1]) for a in actions]
+    assert ('skip', repo) in [(a[0], a[1]) for a in actions]
     # 缺失的 marigold nf4 仓库需要下载
     assert any(a[0] == 'repo' and a[1].name == 'seethroughv0.0.1_marigold_nf4' for a in actions)
     # LaMa 已存在 -> skip
@@ -279,3 +285,82 @@ def test_lama_rejects_invalid_download_from_explicit_source(tmp_path, monkeypatc
         dm.download_lama(tmp_path / dm.LAMA_FILE, dm.lama_url())
     assert calls == [url]
     assert not list(tmp_path.iterdir())
+
+
+def test_repo_status_and_prune(tmp_path, monkeypatch):
+    from seethrough import model_store as ms
+    monkeypatch.setattr(ms, '_REPO_MANIFESTS', {
+        'r1': {'model_index.json': 4, 'unet/config.json': 8, 'unet/weights.safetensors': 5},
+    })
+    d = tmp_path / 'r1'
+    assert ms.repo_status(d, 'r1')[0] == 'missing'          # 目录不存在
+    assert ms.repo_status(d, 'repo-not-listed')[0] == 'unknown'  # 无清单 -> 非空判断
+    for rel, size in ms._REPO_MANIFESTS['r1'].items():
+        p = d / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b'x' * size)
+    (d / 'extra.tmp').write_text('junk')                    # 多出的文件不影响判定
+    assert ms.repo_status(d, 'r1') == ('ok', [])
+    assert ms.repo_available(d, 'r1') is True
+    (d / 'model_index.json').write_bytes(b'x')              # 大小不符
+    (d / 'unet/weights.safetensors').unlink()               # 缺失
+    st, bad = ms.repo_status(d, 'r1')
+    assert st == 'incomplete' and sorted(bad) == ['model_index.json', 'unet/weights.safetensors']
+    assert ms.repo_available(d, 'r1') is False
+    assert ms.prune_mismatched(d, 'r1') == ['model_index.json']  # 只删存在的坏文件
+    assert not (d / 'model_index.json').exists()
+
+
+def test_repo_available_unknown_falls_back_to_non_empty(tmp_path):
+    from seethrough.model_store import repo_available
+    d = tmp_path / 'r'
+    assert repo_available(d, 'repo-not-listed') is False
+    d.mkdir()
+    (d / 'anything.bin').write_bytes(b'w')
+    assert repo_available(d, 'repo-not-listed') is True
+
+
+def test_plan_flags_incomplete_repo_for_resume(tmp_path, monkeypatch):
+    from seethrough import model_store as ms
+    from tools import download_models as dm
+    monkeypatch.setattr(ms, '_REPO_MANIFESTS', {
+        'seethroughv0.0.1_marigold_nf4': {'model_index.json': 4, 'vae/config.json': 6},
+    })
+    d = tmp_path / 'seethroughv0.0.1_marigold_nf4'
+    (d / 'vae').mkdir(parents=True)
+    (d / 'model_index.json').write_bytes(b'xxxx')
+    # vae/config.json 缺失 = 中断的半成品 -> plan 要求续传,而不是当"已存在"跳过
+    actions = dm.plan(str(tmp_path), ('seethroughv0.0.1_marigold_nf4',), with_lama=False)
+    assert [a[0] for a in actions] == ['repo']
+    assert '不完整' in actions[0][2]
+
+
+def test_resolve_repo_dirs_repairs_incomplete(tmp_path, monkeypatch):
+    from seethrough import model_store as ms
+    monkeypatch.setattr(ms, '_REPO_MANIFESTS', {
+        'seethroughv0.0.2_layerdiff3d_nf4': {'model_index.json': 4},
+        'seethroughv0.0.1_marigold_nf4': {'model_index.json': 4},
+    })
+    for name in ('seethroughv0.0.2_layerdiff3d_nf4', 'seethroughv0.0.1_marigold_nf4'):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / 'model_index.json').write_bytes(b'bad')
+    calls = []
+    monkeypatch.setattr(ms, '_download_repo', lambda *a, **k: calls.append(a))
+    out = ms.resolve_repo_dirs(str(tmp_path), nf4=True)
+    assert sorted(out) == sorted((str(tmp_path / 'seethroughv0.0.2_layerdiff3d_nf4'),
+                                  str(tmp_path / 'seethroughv0.0.1_marigold_nf4')))
+    assert len(calls) == 2 and {c[1] for c in calls} == set(ms._REPO_MANIFESTS)
+    # 修好后不再触发下载
+    for name in ms._REPO_MANIFESTS:
+        (tmp_path / name / 'model_index.json').write_bytes(b'xxxx')
+    calls.clear()
+    ms.resolve_repo_dirs(str(tmp_path), nf4=True)
+    assert calls == []
+
+
+def test_real_manifests_cover_all_repos():
+    from seethrough.model_store import REPO_IDS, _load_repo_manifests
+    mans = _load_repo_manifests()
+    for name in REPO_IDS['modelscope']:
+        assert name in mans and mans[name], f'缺清单: {name}'
+        assert 'model_index.json' in mans[name]

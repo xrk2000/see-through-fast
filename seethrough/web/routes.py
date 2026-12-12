@@ -155,7 +155,7 @@ def env_status():
     '''环境自检:Python 解释器 + CUDA + 模型仓库就绪情况(WebUI 顶端自检条)。只检查,不触发下载。'''
     import platform
     import sys
-    from seethrough.model_store import REPO_IDS, resolve_model_dir, resolve_model_source
+    from seethrough.model_store import REPO_IDS, repo_available, resolve_model_dir, resolve_model_source
 
     cuda = {'available': False, 'gpu': None, 'torch': None, 'error': None}
     try:
@@ -170,10 +170,7 @@ def env_status():
     model_dir, origin = resolve_model_dir(None)
     model_dir = Path(model_dir)
     names = list(REPO_IDS['modelscope'])
-    repos = {
-        name: bool((model_dir / name).is_dir() and any((model_dir / name).iterdir()))
-        for name in names
-    }
+    repos = {name: repo_available(model_dir / name, name) for name in names}
     from seethrough import sr_weights
     rec = _recommendation()
     return jsonify(

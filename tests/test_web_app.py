@@ -648,11 +648,18 @@ def test_pages_expose_project_controls(app):
 
 
 def test_api_env_reports_python_cuda_and_model_state(app, tmp_path, monkeypatch):
+    from seethrough import model_store as ms
+    fake = {
+        'seethroughv0.0.2_layerdiff3d_nf4': {'model_index.json': 4, 'unet.safetensors': 7},
+        'seethroughv0.0.1_marigold_nf4': {'model_index.json': 4, 'model.safetensors': 7},
+    }
+    monkeypatch.setattr(ms, '_REPO_MANIFESTS', fake)
     model_root = tmp_path / 'models'
-    for name, file in (('seethroughv0.0.2_layerdiff3d_nf4', 'unet.safetensors'),
-                       ('seethroughv0.0.1_marigold_nf4', 'model.safetensors')):
-        (model_root / name).mkdir(parents=True)
-        (model_root / name / file).write_bytes(b'weights')
+    for name, files in fake.items():
+        for rel, size in files.items():
+            p = model_root / name / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b'w' * size)
     monkeypatch.setenv('SEETHROUGH_MODEL_DIR', str(model_root))
     monkeypatch.delenv('SEETHROUGH_MODEL_SOURCE', raising=False)
     data = app.test_client().get('/api/env').get_json()
