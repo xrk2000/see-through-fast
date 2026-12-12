@@ -132,19 +132,29 @@ exit /b 1
 
 rem ---------- [5/6] 其余依赖 ----------
 :deps_step
-echo [5/6] 安装其余依赖(flask/diffusers/bitsandbytes/modelscope 等,PyPI 清华镜像)...
+echo [5/6] 安装其余依赖(flask/diffusers/bitsandbytes/modelscope 等;镜像顺序: 清华 → 阿里云 → 官方源)...
 if "%DRY%"=="1" (
-  echo [dry-run] uv pip install -r requirements.txt modelscope [default-index: 清华镜像]
+  echo [dry-run] uv pip install -r requirements.txt modelscope [镜像回退: 清华 → 阿里云 → 官方源]
   goto have_deps
 )
-set "UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple"
+if not defined UV_DEFAULT_INDEX set "UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple"
 "%UV%" pip install --python .venv -r requirements.txt modelscope
-if errorlevel 1 goto deps_failed
+if not errorlevel 1 goto deps_ok
+echo [5/6] 当前镜像失败,换阿里云镜像重试 ...
+set "UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple"
+"%UV%" pip install --python .venv -r requirements.txt modelscope
+if not errorlevel 1 goto deps_ok
+echo [5/6] 阿里云也失败,改用官方源(国内可能较慢) ...
+set "UV_DEFAULT_INDEX=https://pypi.org/simple"
+"%UV%" pip install --python .venv -r requirements.txt modelscope
+if not errorlevel 1 goto deps_ok
+goto deps_failed
+:deps_ok
 :have_deps
 echo [5/6] 依赖就绪
 goto check_step
 :deps_failed
-echo [install] 错误: 依赖安装失败。可手动换镜像: 设置 UV_DEFAULT_INDEX 为可用源后重跑。
+echo [install] 错误: 依赖安装失败(已依次尝试清华/阿里云/官方源等镜像)。请检查网络后重跑;若长时间失败,可设置 UV_DEFAULT_INDEX 为可用源。
 pause
 exit /b 1
 
