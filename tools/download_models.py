@@ -15,13 +15,15 @@
   选项: --no-lama 跳过 LaMa(默认会下) / --dry-run 只打印计划
 """
 import argparse
+import shutil
 import ssl
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from seethrough.lama_weights import LAMA_SHA256, download_lama, lama_target, lama_url, valid_lama_file
+from seethrough.lama_weights import (LAMA_SHA256, download_lama, lama_legacy_target, lama_target,
+                                     lama_url, valid_lama_file)
 from seethrough.sr_weights import (CUGAN_SHA256, SEEDVR2_DIT_FILES, SEEDVR2_VAE, download_cugan,
                                    download_seedvr2, cugan_target, valid_cugan_file, valid_seedvr2_file)
 
@@ -49,11 +51,17 @@ def plan(model_dir, repo_names, with_lama, with_sr=False, with_seedvr2=None):
         else:
             actions.append(('repo', local, 'ModelScope 下载'))
     if with_lama:
-        t = lama_target()
+        t = lama_target(model_dir)
         if valid_lama_file(t):
             actions.append(('skip', t, f'已存在,跳过({t.stat().st_size / 1024 ** 2:.0f} MB)'))
         else:
-            actions.append(('lama', t, f'下载 {lama_url()}'))
+            legacy = lama_legacy_target()
+            if valid_lama_file(legacy):
+                actions.append(('skip', legacy,
+                                f'已存在,跳过({legacy.stat().st_size / 1024 ** 2:.0f} MB)'
+                                '(旧 torch hub 缓存位置,执行时将迁移到模型目录)'))
+            else:
+                actions.append(('lama', t, f'下载 {lama_url()}'))
     if with_sr:
         t = cugan_target(model_dir)
         if valid_cugan_file(t):
@@ -130,6 +138,16 @@ def main(argv=None):
         repo_names, with_lama, with_sr, with_seedvr2 = (), False, False, 'fp16'
     else:
         repo_names, with_lama, with_sr = REPO_SETS[args.set], not args.no_lama, False
+
+    # 旧版把 LaMa 放在 torch hub 缓存;实际执行时自动迁移到模型目录(校验通过才迁移)
+    if with_lama and not args.dry_run:
+        new = lama_target(args.model_dir)
+        if not valid_lama_file(new):
+            legacy = lama_legacy_target()
+            if valid_lama_file(legacy):
+                new.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(legacy), str(new))
+                print(f'[lama] 已把旧缓存权重迁移到 {new}')
 
     actions = plan(model_dir, repo_names, with_lama, with_sr, with_seedvr2=with_seedvr2)
     print(f'模型根目录: {model_dir}  ({origin})')

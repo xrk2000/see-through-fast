@@ -1,4 +1,4 @@
-"""LaMa weight sources, verified download, and torch hub cache location."""
+"""LaMa weight sources, verified download, and storage layout (model_dir/lama/)."""
 import hashlib
 import http.client
 import os
@@ -21,10 +21,30 @@ def lama_url():
     return os.environ.get(LAMA_URL_ENV) or LAMA_DEFAULT_URL
 
 
-def lama_target():
+def lama_target(model_dir=None):
+    '''LaMa 权重路径:<模型根目录>/lama/lama_large_512px.ckpt(与 realcugan/seedvr2 同级)。'''
+    if model_dir is None:
+        from .model_store import resolve_model_dir
+        model_dir, _ = resolve_model_dir(None)
+    return Path(model_dir) / 'lama' / LAMA_FILE
+
+
+def lama_legacy_target():
+    '''旧版位置(torch hub 缓存);仅为兼容已有安装保留,新下载一律用 lama_target。'''
     cache = Path(os.getenv('XDG_CACHE_HOME', '~/.cache')) / 'torch'
     home = Path(os.getenv('TORCH_HOME', cache)).expanduser()
     return home / 'hub' / 'checkpoints' / LAMA_FILE
+
+
+def find_lama_file(model_dir=None):
+    '''实际可用的权重路径:新位置优先,其次旧缓存位置;都没有则返回新位置(供下载)。'''
+    new = lama_target(model_dir)
+    if valid_lama_file(new):
+        return new
+    legacy = lama_legacy_target()
+    if valid_lama_file(legacy):
+        return legacy
+    return new
 
 
 def valid_lama_file(path):

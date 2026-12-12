@@ -10,7 +10,7 @@ import cv2
 
 from .ffc import FFC_BN_ACT
 
-from seethrough.lama_weights import LAMA_FILE, download_lama, lama_url, valid_lama_file
+from seethrough.lama_weights import download_lama, find_lama_file, lama_url, valid_lama_file
 
 def get_activation(kind='tanh'):
     if kind == 'tanh':
@@ -426,7 +426,7 @@ class LamaFourier:
 
 def load_lama_mpe(device, use_mpe=True, large_arch: bool = False) -> LamaFourier:
     model = LamaFourier(build_discriminator=False, use_mpe=use_mpe, large_arch=large_arch)
-    checkpoint = Path(torch.hub.get_dir()) / 'checkpoints' / LAMA_FILE
+    checkpoint = find_lama_file()
     if not valid_lama_file(checkpoint):
         download_lama(checkpoint, lama_url())
     sd = torch.load(checkpoint, map_location='cpu', weights_only=True)

@@ -28,17 +28,59 @@ def test_lama_url_env_override(monkeypatch):
     assert dm.lama_url().startswith('https://modelscope.cn/')
 
 
-def test_lama_target_is_torch_hub_cache():
+def test_lama_target_under_model_dir(tmp_path, monkeypatch):
+    from seethrough import lama_weights as dm
     from tools.download_models import lama_target
-    t = lama_target()
-    assert t.name == 'lama_large_512px.ckpt'
-    assert t.parent.name == 'checkpoints'
-    assert t.parent.parent.name == 'hub'
+    m = tmp_path / 'm'
+    monkeypatch.setenv('SEETHROUGH_MODEL_DIR', str(m))
+    assert lama_target() == m / 'lama' / dm.LAMA_FILE
+    # 显式 model_dir 优先于环境变量
+    assert lama_target(tmp_path / 'x') == tmp_path / 'x' / 'lama' / dm.LAMA_FILE
+    monkeypatch.setenv('TORCH_HOME', str(tmp_path / 'th'))
+    assert dm.lama_legacy_target() == tmp_path / 'th' / 'hub' / 'checkpoints' / dm.LAMA_FILE
+
+
+def test_find_lama_file_priority(tmp_path, monkeypatch):
+    from seethrough import lama_weights as dm
+    monkeypatch.setattr(dm, 'LAMA_SHA256', hashlib.sha256(b'good').hexdigest())
+    m = tmp_path / 'm'
+    monkeypatch.setenv('SEETHROUGH_MODEL_DIR', str(m))
+    monkeypatch.setenv('TORCH_HOME', str(tmp_path / 'th'))
+    new = m / 'lama' / dm.LAMA_FILE
+    legacy = tmp_path / 'th' / 'hub' / 'checkpoints' / dm.LAMA_FILE
+    assert dm.find_lama_file() == new      # 都缺失 -> 返回新位置(供下载)
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b'good')
+    assert dm.find_lama_file() == legacy   # 仅旧位置有效 -> 回退旧位置
+    new.parent.mkdir(parents=True)
+    new.write_bytes(b'good')
+    assert dm.find_lama_file() == new      # 新位置优先
+    legacy.write_bytes(b'bad')
+    assert dm.find_lama_file() == new      # 旧位置损坏则忽略
+
+
+def test_main_migrates_legacy_lama_to_model_dir(tmp_path, monkeypatch, capsys):
+    from seethrough import lama_weights as lw
+    from tools import download_models as dm
+    calls = []
+    monkeypatch.setattr(dm, 'download_repo', lambda *a: calls.append(a))
+    monkeypatch.setattr(dm, 'download_lama', lambda t, url: calls.append(('lama',)))
+    monkeypatch.setattr(lw, 'LAMA_SHA256', hashlib.sha256(b'good').hexdigest())
+    m = tmp_path / 'm'
+    legacy = tmp_path / 'th' / 'hub' / 'checkpoints' / lw.LAMA_FILE
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b'good')
+    monkeypatch.setattr(dm, 'lama_legacy_target', lambda *a, **k: legacy)
+    assert dm.main(['--set', 'lama', '--model-dir', str(m)]) == 0
+    new = m / 'lama' / lw.LAMA_FILE
+    assert new.read_bytes() == b'good' and not legacy.exists()
+    assert calls == []  # 迁移后无需再下载
+    assert '迁移' in capsys.readouterr().out
 
 
 def test_plan_skips_existing_repos_and_lama(tmp_path, monkeypatch):
     from tools import download_models as dm
-    monkeypatch.setattr(dm, 'lama_target', lambda: tmp_path / 'lama.ckpt')
+    monkeypatch.setattr(dm, 'lama_target', lambda *a, **k: tmp_path / 'lama.ckpt')
     monkeypatch.setattr('seethrough.lama_weights.LAMA_SHA256', hashlib.sha256(b'x').hexdigest())
     (tmp_path / 'lama.ckpt').write_bytes(b'x')
     model_dir = tmp_path / 'models'
@@ -58,14 +100,16 @@ def test_plan_skips_existing_repos_and_lama(tmp_path, monkeypatch):
 def test_plan_downloads_missing_and_lama(tmp_path, monkeypatch):
     from tools import download_models as dm
     lama_t = tmp_path / 'cache' / 'lama.ckpt'
-    monkeypatch.setattr(dm, 'lama_target', lambda: lama_t)
+    monkeypatch.setattr(dm, 'lama_target', lambda *a, **k: lama_t)
+    monkeypatch.setattr(dm, 'lama_legacy_target', lambda *a, **k: tmp_path / 'th' / 'lama.ckpt')
     actions = dm.plan(str(tmp_path / 'none'), ('seethroughv0.0.1_marigold',), with_lama=True)
     assert [a[0] for a in actions] == ['repo', 'lama']
 
 
 def test_main_dry_run_nf4(tmp_path, monkeypatch, capsys):
     from tools import download_models as dm
-    monkeypatch.setattr(dm, 'lama_target', lambda: tmp_path / 'lama.ckpt')
+    monkeypatch.setattr(dm, 'lama_target', lambda *a, **k: tmp_path / 'lama.ckpt')
+    monkeypatch.setattr(dm, 'lama_legacy_target', lambda *a, **k: tmp_path / 'th' / 'lama.ckpt')
     code = dm.main(['--set', 'nf4', '--dry-run', '--model-dir', str(tmp_path / 'm')])
     out = capsys.readouterr().out
     assert code == 0
@@ -79,7 +123,8 @@ def test_main_executes_repo_and_lama_with_mocks(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(dm, 'download_repo', lambda name, local, source: calls.append(('repo', name, source)))
     monkeypatch.setattr(dm, 'download_lama', lambda t, url: calls.append(('lama', t.name, url)))
     lama_t = tmp_path / 'lama.ckpt'
-    monkeypatch.setattr(dm, 'lama_target', lambda: lama_t)
+    monkeypatch.setattr(dm, 'lama_target', lambda *a, **k: lama_t)
+    monkeypatch.setattr(dm, 'lama_legacy_target', lambda *a, **k: tmp_path / 'th' / 'lama.ckpt')
     code = dm.main(['--set', 'nf4', '--model-dir', str(tmp_path / 'm')])
     assert code == 0
     assert calls == [
@@ -96,7 +141,8 @@ def test_main_lama_set_only_lama(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(dm, 'download_repo', lambda *a: calls.append(a))
     monkeypatch.setattr(dm, 'download_lama', lambda t, url: calls.append(('lama',)))
     lama_t = tmp_path / 'lama.ckpt'
-    monkeypatch.setattr(dm, 'lama_target', lambda: lama_t)
+    monkeypatch.setattr(dm, 'lama_target', lambda *a, **k: lama_t)
+    monkeypatch.setattr(dm, 'lama_legacy_target', lambda *a, **k: tmp_path / 'th' / 'lama.ckpt')
     assert dm.main(['--set', 'lama', '--model-dir', str(tmp_path / 'm')]) == 0
     assert len(calls) == 1 and calls[0] == ('lama',)
 
@@ -108,7 +154,7 @@ def test_main_failure_returns_1(tmp_path, monkeypatch, capsys):
         raise RuntimeError('network down')
     monkeypatch.setattr(dm, 'download_repo', boom)
     monkeypatch.setattr(dm, 'download_lama', lambda *a: None)
-    monkeypatch.setattr(dm, 'lama_target', lambda: tmp_path / 'lama.ckpt')
+    monkeypatch.setattr(dm, 'lama_target', lambda *a, **k: tmp_path / 'lama.ckpt')
     assert dm.main(['--set', 'nf4', '--no-lama', '--model-dir', str(tmp_path / 'm')]) == 1
     assert '失败' in capsys.readouterr().err
 
